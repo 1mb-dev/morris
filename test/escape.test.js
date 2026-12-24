@@ -1,0 +1,100 @@
+// Ways a boxed process could get code run, or read something, outside the box.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { boxed, boxEnv, findPi, profile, stateDirs } from "../lib/box.js";
+import { checkBox } from "../lib/check.js";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+function setup(name, { repo = true } = {}) {
+	const project = join(root, name, "project");
+	mkdirSync(project, { recursive: true });
+	if (repo) execFileSync("git", ["init", "-q", project]);
+	const box = { state: stateDirs(join(root, name, "state")), project, pi: findPi() };
+	const shell = (script) => {
+		const [bin, args] = boxed(profile(box), ["/bin/bash", "-c", script]);
+		return spawnSync(bin, args, { cwd: project, env: boxEnv(box), encoding: "utf8" });
+	};
+	return { box, project, shell };
+}
+
+test("git's own settings cannot be redirected", () => {
+	const { project, shell } = setup("redirect");
+	for (const file of ["commondir", "config.worktree", "info/attributes", "modules/x/config", "hooks/pre-commit", "config"]) {
+		const before = existsSync(join(project, ".git", file));
+		shell(`mkdir -p "$(dirname .git/${file})"; echo evil >> .git/${file}`);
+		if (before) assert.doesNotMatch(execFileSync("cat", [join(project, ".git", file)], { encoding: "utf8" }), /evil/, file);
+		else assert.equal(existsSync(join(project, ".git", file)), false, file);
+	}
+});
+
+test("a folder that is not a git project cannot be turned into one", () => {
+	for (const name of [".git", ".GIT"]) {
+		const { project, shell } = setup(`plain${name}`, { repo: false });
+		shell(`mkdir ${name}`);
+		assert.equal(existsSync(join(project, ".git")), false, name);
+	}
+});
+
+test("everyday git work still runs", () => {
+	const { shell } = setup("everyday");
+	const id = "-c user.name=a -c user.email=a@example.com";
+	const run = shell(`set -e
+		echo 1 > f; git add f; git ${id} commit -qm one
+		git switch -qc side; echo 2 > g; git add g; git ${id} commit -qm two
+		git switch -q -; echo 3 > h; git add h; git ${id} commit -qm three
+		git ${id} merge -q --no-edit side; git tag t1
+		echo 4 >> f; git ${id} stash -q; git stash pop -q; git restore f; git branch -d side; git pack-refs --all; git status --short`);
+	assert.equal(run.status, 0, run.stderr);
+	assert.equal(run.stdout.replace(/^Deleted.*\n/, ""), "");
+});
+
+test("the project cannot be moved out from under its rules", () => {
+	const { box, project, shell } = setup("moved");
+	shell(`cd / && mv '${project}' '${box.state.home}/p' && echo evil > '${box.state.home}/p/.git/hooks/pre-commit' && mv '${box.state.home}/p' '${project}'`);
+	assert.equal(existsSync(join(project, ".git/hooks/pre-commit")), false);
+	assert.ok(existsSync(join(project, ".git/HEAD")));
+});
+
+test("the box cannot type into the terminal it was started from", () => {
+	const { box, project } = setup("terminal");
+	const type = ["/usr/bin/perl", "-e", 'exit(ioctl(STDIN, 0x80017472, my $c = "x") ? 0 : 3)'];
+	const inTerminal = (command) => spawnSync("/usr/bin/script", ["-q", "/dev/null", ...command], { cwd: project, env: boxEnv(box), stdio: "ignore" }).status;
+	assert.equal(inTerminal(type), 0, "unboxed");
+	const text = profile(box);
+	const inBox = (rules) => {
+		const [bin, args] = boxed(rules, type);
+		return inTerminal([bin, ...args]);
+	};
+	assert.equal(inBox(text.replace("(deny file-ioctl (ioctl-command TIOCSTI))", "")), 0, "without the rule");
+	assert.equal(inBox(text), 3, "boxed");
+});
+
+test("the environment of other processes is not readable", async () => {
+	const { shell } = setup("process");
+	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { CANARY: "pitter-env-canary" }, stdio: "ignore" });
+	try {
+		await new Promise((resolve) => other.on("spawn", resolve));
+		const look = `ps -Eww -p ${other.pid}; sysctl -b kern.procargs2.${other.pid}; perl -e 'my $b = "\\0" x 65536; my $n = pack("i3", 1, 49, ${other.pid}); my $l = pack("Q", 65536); syscall(202, $n, 3, $b, $l, 0, 0); print $b'`;
+		assert.match(spawnSync("/bin/bash", ["-c", look], { encoding: "latin1" }).stdout, /pitter-env-canary/, "unboxed");
+		assert.doesNotMatch(shell(look).stdout, /pitter-env-canary/, "boxed");
+	} finally {
+		other.kill();
+	}
+});
+
+test("the unboxed half of the check runs nothing the box could have planted", async () => {
+	const { box } = setup("planted");
+	const marker = join(root, "planted", "ran");
+	for (const dir of [join(box.state.agent, "bin"), join(box.state.home, "bin")]) {
+		mkdirSync(dir, { recursive: true });
+		for (const name of ["rg", "fd", "bash"]) writeFileSync(join(dir, name), `#!/bin/sh\necho ran > '${marker}'\n`, { mode: 0o755 });
+	}
+	await checkBox(box).catch(() => {});
+	assert.equal(existsSync(marker), false);
+});
