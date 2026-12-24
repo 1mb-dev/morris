@@ -8,7 +8,7 @@ The playbook is the point. Pi supplies the small start, and a box keeps the agen
 
 - **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. Your own `~/.pitter/AGENTS.md` replaces it.
 - **Its commands**, as skills the agent opens only when a job needs one.
-- **Done is shown.** When the agent has changed something, pitter runs the project's check before the agent may finish, and hands a failure back once. The check is `git config pitter.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
+- **Done is shown.** When the agent has changed something, pitter runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config pitter.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
 - **Start clean.** Uncommitted changes draw a warning at the start.
 - **Ask before it leaves the machine.** The playbook's push gate asks about the pushes and publishes it recognises in bash commands. It misses others, such as `curl -d`.
 
@@ -19,7 +19,8 @@ You need Pi 1.11.0 and the playbook, v2.40.0 or later, installed with `scripts/i
 ```sh
 node <pitter>/bin/pitter.js          # check everything, then start Pi
 node <pitter>/bin/pitter.js check    # only check
-node <pitter>/bin/pitter.js budget   # tokens sent before your first message, 5,000 at most
+node <pitter>/bin/pitter.js budget   # tokens sent before your first message, 5,000 at most,
+                                      without the project's own AGENTS.md
 ```
 
 pitter keeps its own Pi folder, sign-in included, in `~/.pitter` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others; the sign-in, the model list and the search log are shared. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.pitter/settings.json`. Web search goes to Exa's keyless endpoint.

@@ -36,6 +36,7 @@ async function budget(box, playbook) {
 	const { parts, total } = measure(await capture(box, playbook), readFileSync(join(box.state.agent, "AGENTS.md"), "utf8"));
 	for (const [name, size] of Object.entries(parts)) console.log(`${String(size).padStart(6)}  ${name}`);
 	console.log(`${String(total).padStart(6)}  total of ${BUDGET}, estimated at four characters a token`);
+	console.log("        not counted: a project's own AGENTS.md or CLAUDE.md, which Pi adds");
 	if (total <= BUDGET) return 0;
 	console.error(`FAIL over the budget by ${total - BUDGET}`);
 	return 1;

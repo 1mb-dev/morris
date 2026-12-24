@@ -143,6 +143,18 @@ test("the box cannot type into the terminal it was started from", () => {
 	assert.equal(inBox(text), 3, "boxed");
 });
 
+test("signals reach pitter's own job, so Ctrl+Z works, and no other process", async () => {
+	const { shell } = setup("signals");
+	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+	try {
+		await new Promise((resolve) => other.on("spawn", resolve));
+		assert.equal(shell(`kill -0 ${process.pid}`).status, 0, "own job");
+		assert.notEqual(shell(`kill -0 ${other.pid}`).status, 0, "another process");
+	} finally {
+		other.kill();
+	}
+});
+
 test("the environment of other processes is not readable", async () => {
 	const { shell } = setup("process");
 	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { CANARY: "pitter-env-canary" }, stdio: "ignore" });

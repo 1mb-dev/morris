@@ -1,6 +1,6 @@
 // The boxed agent must not be able to change what pitter relies on at the next start.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -89,6 +89,30 @@ test("the programs pitter trusts cannot be opened as the project", () => {
 	const own = dirname(dirname(fileURLToPath(import.meta.url)));
 	assert.throws(() => findProject(own, box.state), /pitter relies on/);
 	assert.throws(() => findProject(pi.root, box.state, [pi.root]), /pitter relies on/);
+});
+
+test("an owner's compaction setting is added to pitter's, and a broken file is named", () => {
+	const { box, agent } = setup("merge");
+	const own = join(box.state.root, "settings.json");
+	writeFileSync(own, JSON.stringify({ compaction: { keepRecentTokens: 30000, modelOverrides: { "a/b": { reserveTokens: 1 } } } }));
+	writeSetup(box.state, playbook);
+	const { compaction } = JSON.parse(readFileSync(join(agent, "settings.json"), "utf8"));
+	assert.equal(compaction.keepRecentTokens, 30000);
+	assert.deepEqual(Object.keys(compaction.modelOverrides).sort(), ["a/b", "deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]);
+	writeFileSync(own, "{");
+	assert.throws(() => writeSetup(box.state, playbook), /settings\.json is not valid JSON/);
+});
+
+test("starts at the same time do not trip over each other", async () => {
+	const { box } = setup("parallel");
+	const script = `import(${JSON.stringify(new URL("../lib/setup.js", import.meta.url).href)}).then((m) => { for (let i = 0; i < 300; i++) m.writeSetup(${JSON.stringify(box.state)}, ${JSON.stringify(playbook)}); })`;
+	const runs = await Promise.all([1, 2, 3].map(() => new Promise((resolve) => {
+		const child = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "ignore", "pipe"] });
+		let errors = "";
+		child.stderr.on("data", (data) => (errors += data));
+		child.on("close", () => resolve(errors));
+	})));
+	assert.deepEqual(runs, ["", "", ""]);
 });
 
 test("instructions edited in place are kept and named, and the owner's own file wins", () => {
