@@ -64,6 +64,16 @@ test("a morris in a folder that would split PATH does not start", () => {
 	assert.equal(status, 1);
 });
 
+test("a node in a folder that would split PATH is refused too", () => {
+	const node = process.execPath;
+	process.execPath = join(root, "no:de/bin/node");
+	try {
+		assert.throws(() => boxEnv(box), /cannot run from a folder with ":".*no:de/);
+	} finally {
+		process.execPath = node;
+	}
+});
+
 test("mktemp's stand-in uses the project's temp folder and leaves a template where it was", () => {
 	const run = (...args) => spawnSync(join(import.meta.dirname, "../agent/bin/mktemp"), args, { encoding: "utf8", env: { TMPDIR: box.state.tmp } }).stdout?.trim() ?? "";
 	for (const args of [["-u"], ["-d", "-u"], ["-u", "-t", "foo"], ["-dut", "foo"]]) assert.equal(dirname(run(...args)), box.state.tmp, args.join(" "));
