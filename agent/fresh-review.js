@@ -56,7 +56,7 @@ function readNotes(file) {
 	}
 }
 
-export function addFreshReview(pi, getRoot) {
+export function addFreshReview(pi, getRoot, say) {
 	const git = async (args, okCodes = [0]) => {
 		const { code, stdout, stderr } = await pi.exec("/usr/bin/env", [...GIT, ...args], { cwd: getRoot() });
 		if (!okCodes.includes(code)) throw new Error(`git ${args[0]} failed: ${stderr.trim()}`);
@@ -116,7 +116,7 @@ export function addFreshReview(pi, getRoot) {
 			try {
 				attempt();
 			} catch (error) {
-				ctx.ui.notify(`The reviewer's copy could not be removed: ${error.message}`, "warning");
+				say(ctx, `the reviewer's copy could not be removed: ${error.message}`);
 			}
 		}
 	}

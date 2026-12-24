@@ -228,14 +228,25 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.match(last(run.requests[3]), /not finished.*its limit of \$0\.30/s);
 	});
 
-	test("a folder the reviewer locked does not cost the report, and is removed", async () => {
+	test("a copy the reviewer locked does not cost the report, and is removed or named", async () => {
 		const at = setup("locked", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");
-		for (const lock of ["mkdir -p locked/in; touch locked/in/f; chmod 000 locked/in locked", "chmod 000 .."]) {
-			const run = await session(at, [review(), { bash: lock }, "FULL REPORT", "ok"]);
-			assert.match(last(run.requests[3]), /FULL REPORT/, lock);
+		const copies = () => readdirSync(join(at.base, "state/projects"), { recursive: true }).filter((file) => file.endsWith("review.diff"));
+		try {
+			for (const lock of ["mkdir -p locked/in; touch locked/in/f; chmod 000 locked/in locked", "chmod 000 .."]) {
+				const run = await session(at, [review(), { bash: lock }, "FULL REPORT", "ok"]);
+				assert.match(last(run.requests[3]), /FULL REPORT/, lock);
+				assert.doesNotMatch(run.errors, /could not be removed/);
+				assert.deepEqual(copies(), [], lock);
+			}
+			const run = await session(at, [review(), { bash: "chflags uchg ../review.diff" }, "FULL REPORT", "ok"]);
+			assert.match(last(run.requests[3]), /FULL REPORT/);
+			assert.equal(copies().length, 1, "the flag kept the copy");
+			assert.match(run.errors, /could not be removed/);
+		} finally {
+			// Whatever is left must not stop the test's own folder from being deleted.
+			spawnSync("/bin/chmod", ["-R", "u+rwx", at.base]);
+			spawnSync("/usr/bin/chflags", ["-R", "nouchg", at.base]);
 		}
-		const left = readdirSync(join(at.base, "state/projects"), { recursive: true }).filter((file) => file.endsWith("review.diff") || file.endsWith("locked"));
-		assert.deepEqual(left, []);
 	});
 });

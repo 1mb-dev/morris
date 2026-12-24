@@ -15,7 +15,7 @@ const TREE = "morris-tree";
 const RECORD = "morris-record";
 
 export default function (pi) {
-	addFreshReview(pi, () => root);
+	addFreshReview(pi, () => root, say);
 
 	let root; // the git top level, or the folder itself outside git
 	let settled; // the state of the tree the last time there was nothing left to say about it
