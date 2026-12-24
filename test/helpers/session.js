@@ -15,7 +15,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 export const skip = existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed";
 export const last = (request) => JSON.stringify(request.messages.at(-1));
 
-// Plays the replies in order, then says "done". A reply is text, or a bash command to call.
+// Plays the replies in order, then says "done". A reply is text, { cut: text } for text cut at the token limit, a bash command, or another tool.
 export async function model(replies) {
 	const requests = [];
 	const server = createServer((incoming, answer) => {
@@ -23,10 +23,11 @@ export async function model(replies) {
 		incoming.on("data", (data) => (body += data)).on("end", () => {
 			const reply = replies[requests.length] ?? "done";
 			requests.push(JSON.parse(body));
-			const call = reply.bash && [{ index: 0, id: `call${requests.length}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: reply.bash }) } }];
+			const [tool, input] = reply.bash ? ["bash", { command: reply.bash }] : [reply.tool, reply.input];
+			const call = tool && [{ index: 0, id: `call${requests.length}`, type: "function", function: { name: tool, arguments: JSON.stringify(input) } }];
 			const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "stub", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
 			answer.writeHead(200, { "content-type": "text/event-stream" });
-			answer.end(`${chunk(call ? { role: "assistant", tool_calls: call } : { role: "assistant", content: reply })}${chunk({}, call ? "tool_calls" : "stop")}data: [DONE]\n\n`);
+			answer.end(`${chunk(call ? { role: "assistant", tool_calls: call } : { role: "assistant", content: reply.cut ?? reply })}${chunk({}, call ? "tool_calls" : (reply.cut ? "length" : "stop"))}data: [DONE]\n\n`);
 		});
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -48,8 +49,10 @@ export function setup(name, check, { repo = true } = {}) {
 }
 
 // `queued` is a message sent while the check after the reply `queued.after` still runs.
+// `abortAfter` presses Escape that many ms after the first tool starts.
+// `id` saves the session, so a later call with the same id resumes it.
 // Runs a session, sending each prompt once the one before has settled. `confirm` answers the push gate's question; without it there is no one to ask.
-export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project } = {}) {
+export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project, id, args: extra = [], abortAfter } = {}) {
 	const playbook = findPlaybook();
 	const stub = await model(replies);
 	const state = stateDirs(join(at.base, "state"));
@@ -58,11 +61,11 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 	writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
 	writeSetup(state, playbook);
 	const box = { state, project: at.project, pi: findPi(), readFiles: playbook.readFiles };
-	const rpc = confirm !== undefined || prompts.length > 1 || queued !== undefined;
+	const rpc = confirm !== undefined || prompts.length > 1 || queued !== undefined || abortAfter !== undefined;
 	const queue = [...prompts];
 	const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
 	const next = () => (queue.length ? send({ type: "prompt", message: queue.shift() }) : child.stdin.end());
-	const [command, args] = boxed(profile(box), [process.execPath, box.pi.cli, "--no-mcp", "--no-session", ...(rpc ? ["--mode", "rpc"] : ["--print", queue[0]])]);
+	const [command, args] = boxed(profile(box), [process.execPath, box.pi.cli, "--no-mcp", ...extra, ...(id ? ["--session-id", id] : ["--no-session"]), ...(rpc ? ["--mode", "rpc"] : ["--print", queue[0]])]);
 	const child = spawn(command, args, { cwd, env: { ...boxEnv(box), PI_OFFLINE: "1" }, timeout: 45_000 });
 	let output = "";
 	let errors = "";
@@ -85,6 +88,7 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 			if (queued && event.type === "message_end" && JSON.stringify(event.message.content).includes(queued.after)) {
 				setTimeout(() => send({ type: "prompt", message: queued.message, streamingBehavior: "followUp" }), 200);
 			}
+			if (abortAfter && event.type === "tool_execution_start") setTimeout(() => send({ type: "abort" }), abortAfter);
 			if (event.method === "notify") notes.push(event.message);
 			if (event.type === "agent_settled") next();
 		}

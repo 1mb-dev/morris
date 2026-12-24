@@ -1,18 +1,25 @@
-// Two playbook rules, made mechanical: warn when work starts on a dirty tree, and run the
-// project's own check before the agent settles, handing a failure back once.
+// Playbook rules, made mechanical: warn when work starts on a dirty tree, run the project's own
+// check before the agent settles, handing a failure back once, and hold a forge arc to its record.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { hasRecord, opened, unopenedFinders } from "./forge.js";
 import { runCheck } from "./run-check.js";
 
 const CHECK_TIMEOUT_MS = 300_000;
+
+// Session entries: the tree as the agent last left it, and the request for a forge record.
+const TREE = "pitter-tree";
+const RECORD = "pitter-record";
 
 export default function (pi) {
 	let root; // the git top level, or the folder itself outside git
 	let settled; // the state of the tree the last time there was nothing left to say about it
 	let touched = false; // outside git, whether a tool ran since then
 	let handedBack = false;
+	let forgeWork = false; // work was done that the finder notice has not covered yet
+	let noticed = ""; // the finders last named to the owner
 	let known; // the project's check as the owner last saw it
 	let running;
 
@@ -96,9 +103,15 @@ export default function (pi) {
 			say(ctx, "ignore Pi's advice to use /trust. pitter never loads a project's own Pi settings or extensions, and saving a choice there closes Pi.");
 		}
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
-		if (dirty) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
+		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
+		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
 		known = await findCheck();
 		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config pitter.check '<command>'");
+	});
+
+	pi.on("agent_settled", async () => {
+		const now = await fingerprint();
+		if (now) pi.appendEntry(TREE, now);
 	});
 
 	pi.on("session_shutdown", () => running?.stop());
@@ -112,45 +125,62 @@ export default function (pi) {
 		touched = true;
 	});
 
-	pi.on("agent_before_settle", async (event, ctx) => {
-		if (event.outcome !== "completed") return undefined;
+	// Returns what to tell the agent, or nothing.
+	async function checkWork(ctx) {
 		const found = await findCheck();
 		if (known && found?.text !== known.text) {
 			say(ctx, `the project's check changed. It was: ${known.text}. It is now: ${found?.text ?? "gone"}`);
 		}
 		known = found;
-		const now = await fingerprint();
-		if (now === undefined ? !touched : now === settled) return undefined;
 		if (!found) return undefined;
 
 		const { command } = found;
 		const { ended, code, output } = await run(ctx, command);
-		if (ended === "passed") {
-			await settle();
-			return undefined;
-		}
+		if (ended === "passed") return undefined;
 		if (ended === "stopped") {
-			await settle();
 			say(ctx, `\`${command}\` was stopped, so nothing backs up "done".`);
 			return undefined;
 		}
 		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : `failed (exit ${code})`;
 		if (handedBack) {
-			await settle();
 			say(ctx, `not done: after one more turn, \`${command}\` still ${why}.`);
 			// With no screen, a script that started pitter has only the exit status to go by.
 			if (!ctx.hasUI) process.exitCode = 1;
 			return undefined;
 		}
 		handedBack = true;
-		return {
-			entries: [...event.entries, {
-				type: "custom_message",
-				customType: "pitter-check",
-				content: `The project's check ${why}, so this is not done.\n\n$ ${command}\n${output}\n\nFix the cause, or say plainly that it fails and why. Do not weaken the check.`,
-				display: true,
-			}],
-			continue: true,
-		};
+		return `The project's check ${why}, so this is not done.\n\n$ ${command}\n${output}\n\nFix the cause, or say plainly that it fails and why. Do not weaken the check.`;
+	}
+
+	function checkForge(ctx) {
+		const entries = ctx.sessionManager.getEntries();
+		const files = opened(entries);
+		const worked = forgeWork;
+		forgeWork = false;
+		if (!files.has("pb-forge") || !worked) return undefined;
+		// The session's own start: an arc may have been closed before a resume.
+		const began = Date.parse(ctx.sessionManager.getHeader()?.timestamp) || 0;
+		if (!hasRecord(root, began) && !entries.some((entry) => entry.customType === RECORD)) {
+			forgeWork = true; // the notice below still has to cover it
+			return "You opened pb-forge, and it has no record: there is no file for this deliverable under todos/forge/. Write it now, as pb-forge describes it, and see that git ignores todos/. Do nothing else. Then end with your last message again, its questions included.";
+		}
+		const missing = unopenedFinders(files).join(" and ");
+		if (missing && missing !== noticed) say(ctx, `forge: ${missing} not opened in this session. Self-gate asks for ${missing.includes(" ") ? "them" : "it"} every time.`);
+		noticed = missing;
+		return undefined;
+	}
+
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (event.outcome !== "completed") return undefined;
+		const hand = (customType, content) => ({ entries: [...event.entries, { type: "custom_message", customType, content, display: true }], continue: true });
+		const now = await fingerprint();
+		if (now === undefined ? touched : now !== settled) {
+			forgeWork = true;
+			const failure = await checkWork(ctx);
+			if (failure) return hand("pitter-check", failure);
+			await settle();
+		}
+		const request = checkForge(ctx);
+		return request && hand(RECORD, request);
 	});
 }
