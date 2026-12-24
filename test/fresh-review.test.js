@@ -45,6 +45,14 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.match(last(run.requests[2]), /gate|approv|confirm/i);
 	});
 
+	test("does not hide a failure from the reviewer behind a pipe", async () => {
+		const at = setup("review-pipe", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { bash: "false | tail -1 && echo HIDDEN" }, "report", "ok"]);
+		assert.match(last(run.requests[2]), /exited with code 1/);
+		assert.doesNotMatch(last(run.requests[2]), /HIDDEN/);
+	});
+
 	test("reviews a range as it stood, not what came later", async () => {
 		const at = setup("range", "true");
 		const from = at.git("rev-parse", "HEAD");
