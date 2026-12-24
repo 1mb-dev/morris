@@ -249,4 +249,34 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 			spawnSync("/usr/bin/chflags", ["-R", "nouchg", at.base]);
 		}
 	});
+
+	const reviewers = (run) => run.requests.filter((request) => /Someone else wrote it/.test(last(request))).length;
+
+	test("a third review waits for the owner", async () => {
+		const at = setup("cap", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), "R1", review(), "R2", review(), "I stop", review(), "R3", "ok"], { prompts: ["go", "go on"] });
+		assert.match(last(run.requests[5]), /Two fresh reviews have run.*ask/);
+		assert.equal(reviewers(run), 3, "one more after the owner's next message");
+	});
+
+	test("a check handed back or a message sent while it works brings no new reviews", async () => {
+		const handed = setup("cap-handed", "false");
+		const first = await session(handed, [{ bash: "echo x > new.js" }, review(), "R1", review(), "R2", "done", review(), "ok"]);
+		assert.ok(first.requests.some((request) => /so this is not done/.test(last(request))));
+		assert.equal(reviewers(first), 2);
+		const queued = setup("cap-queued", "sleep 3");
+		const replies = [{ bash: "echo x > new.js" }, review(), "R1", review(), "R2", "PAUSE", review(), "ok"];
+		const second = await session(queued, replies, { queued: { after: "PAUSE", message: "QUEUED" } });
+		assert.ok(second.requests.some((request) => /QUEUED/.test(last(request))));
+		assert.equal(reviewers(second), 2);
+	});
+
+	test("a review with nothing to look at does not count, one stopped by its limit does", async () => {
+		const at = setup("cap-counted", "true");
+		const run = await session(at, [review(), { bash: "echo x > new.js" }, review(), { bash: "true", tokens: 400_000 }, review(), "R2", review(), "ok"]);
+		assert.match(last(run.requests[1]), /nothing to review/);
+		assert.equal(reviewers(run), 2);
+	});
+
 });

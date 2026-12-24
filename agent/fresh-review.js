@@ -10,6 +10,7 @@ import { runGroup } from "./run-check.js";
 const LIMITER = fileURLToPath(new URL("review-limit.js", import.meta.url));
 const TIMEOUT_MS = 1_200_000;
 const LIMIT = 0.3; // dollars, unless the owner sets morris.reviewLimit
+const MAX_REVIEWS = 2; // for one message from the owner, as forge caps its re-reviews
 const GRACE_MS = 3_000;
 const NOTES_BYTES = 20_000;
 const TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -121,6 +122,12 @@ export function addFreshReview(pi, getRoot, say) {
 		}
 	}
 
+	let reviews = 0;
+	// A message sent while the agent works was written before the owner saw what the reviews found.
+	pi.on("input", (event) => {
+		if (event.source !== "extension" && !event.streamingBehavior) reviews = 0;
+	});
+
 	async function review(dir, ctx, signal) {
 		const limit = await spendingLimit();
 		const agentDir = process.env.PI_CODING_AGENT_DIR;
@@ -133,6 +140,8 @@ export function addFreshReview(pi, getRoot, say) {
 		const findings = join(dirname(dir), "findings.md");
 		// The change may edit the project's AGENTS.md, so only morris's own instructions are loaded as such.
 		const args = [process.argv[1], "--print", "--mode", "json", "--no-session", "--no-extensions", "--extension", gate, "--extension", LIMITER, "--no-context-files", "--append-system-prompt", join(agentDir, "AGENTS.md"), "--tools", tools.join(","), "--model", `${ctx.model.provider}/${ctx.model.id}`, "--thinking", pi.getThinkingLevel(), task(findings)];
+		if (reviews >= MAX_REVIEWS) throw new Error("Two fresh reviews have run since the owner's last message, and that is the most. Stop here: tell the owner what is still open, which changes no one has reviewed, and what you would do, and ask.");
+		reviews++;
 		const usage = {};
 		let report = "";
 		let lastWords = "";
