@@ -112,18 +112,25 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 
 	test("the rule for pipes goes by what reads the pipe, not by words elsewhere", () => {
 		const stops = [
-			"a | head -1", 'x="$(a | head -1)"', "a | /usr/bin/head -1", "a |\nhead -1", "a | tail | head -1",
-			"a | grep -q b", "a | grep -im1 b", "a | grep -l b", "a | LC_ALL=C grep -q b", "a | rg --quiet b", "a | grep -E 'b|c' -q", "a | grep b \\\n -q",
-			'x="$(a | tail -1)"; b | grep -q "y"',
-			"a | sed 5q", "a | sed '1d;5q'", "a | sed -n '/b/{p;q;}'", "a | sed '$!q'", "a | awk '{print; exit}'", "a | awk '\n{print}\nexit\n'",
-			"yes | ./install && b", "yes '' | ./install && b", "a | read b", "a | { read b; echo $b; }", "a | while IFS= read -r b; do echo $b; break; done", "npm test",
+			"a | head -1", 'x="$(a | head -1)"', "a | /usr/bin/head -1", "a |\nhead -1", "a | \\\n  head -1", "a | # why\n head -1", "a | tail | head -1", "a | { echo b; head -1; }",
+			"a | grep -q b", "a | grep -im1 b", "a | grep -l b", "a | LC_ALL=C grep -q b", "a | command grep -q b", "a | A='b c' grep -q d", "a | 2>/dev/null head -1", "a | (cd b; head -1)", "a | rg --quiet b", "a | grep -E 'b|c' -q", 'a | grep "b|c" -q', "a | grep b \\\n -q",
+			'x="$(a | tail -1)"; b | grep -q "y"', "a | if grep -q b; then c; fi",
+			"a | sed 5q", "a | sed '1d;5q'", "a | sed -n '/b/{p;q;}'", "a | sed '$!q'", "a | sed '/b/q'", "a | sed '/b/Iq'", "a | awk '{print; exit}'", "a | awk '\n{print}\nexit\n'",
+			"yes | ./install && b", "yes '' | ./install && b", "cd b && yes 'c d' | ./install", "a | while IFS= read -r b; do echo $b; break; done", "a | while read b; do c || exit 1; done", "npm test",
 		];
 		for (const text of stops) assert.equal(pipefail(text), "", text);
 		const reads = [
-			"npm test 2>&1 | tail -5", "npm test|tail", "npm test | grep -E '^ℹ' && echo ok", "npm test | while read b; do echo $b; done",
+			"npm test 2>&1 | tail -5", "npm test|tail", "npm test | grep -E '^ℹ' && echo ok", "npx --yes jest | tail -5", "npm test | grep -E 'fail|yes |read' && echo ok",
+			"npm test | while read b; do echo $b; done; exit 1", 'npm test | while read b; do echo "exit $b"; done', "npm test | { read b; sort; }",
 			"sed -n 1,2p query.js && npm test | tail", "npm test | sed 's/q/query/' && echo ok", "grep -q a b && npm test | tail", "npm test | awk '/exit/'",
-			"git commit -m 'fix head' && npm test | tail", "a || head b; npm test | tail",
+			"git commit -m 'fix head' && npm test | tail", "a || head b; npm test | tail", "cat > a.md <<'E'\n| ok | yes | no |\nE\nnpm test | tail",
 		];
 		for (const text of reads) assert.notEqual(pipefail(text), "", text);
+	});
+
+	test("the rule for pipes does not hang on odd input", () => {
+		const began = performance.now();
+		for (const piece of ["|a=", "\\\\|a", "a | while x ", "|while "]) pipefail(piece.repeat(100_000 / piece.length));
+		assert.ok(performance.now() - began < 5000);
 	});
 });
