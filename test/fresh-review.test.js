@@ -180,6 +180,28 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.doesNotMatch(last(run.requests[3]), /not finished/);
 	});
 
+	test("findings saved from a subfolder are not lost", async () => {
+		const at = setup("subfolder", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const save = (request) => ({ bash: `mkdir sub; cd sub; ${NOTE.replace("../findings.md", `'${all(request).match(/add it to (\S+findings\.md)/)[1]}'`)}` });
+		const run = await session(at, [review(), save, "See the file", "ok"]);
+		assert.match(last(run.requests[3]), /See the file.*CONFIRMED: off by one/s);
+	});
+
+	test("a findings file that is no plain file, or a huge one, does not cost the report", async () => {
+		const at = setup("odd-findings", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const back = async (bash) => last((await session(at, [review(), { bash }, "FULL REPORT", "ok"])).requests[3]);
+		const huge = await back("echo FIRST-FINDING > ../findings.md; head -c 2000000 /dev/zero | tr '\\0' x >> ../findings.md");
+		assert.match(huge, /FULL REPORT.*FIRST-FINDING.*cut here/s);
+		assert.ok(huge.length < 50_000, `${huge.length} characters`);
+		for (const make of ["mkdir ../findings.md", "ln -s /etc/hosts ../findings.md", "mkfifo ../findings.md"]) {
+			const answer = await back(make);
+			assert.match(answer, /FULL REPORT.*not a plain file/s, make);
+			assert.doesNotMatch(answer, /localhost/);
+		}
+	});
+
 	test("a long review is not summarised, a paid call that the limit cannot see", async () => {
 		const at = setup("long", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");

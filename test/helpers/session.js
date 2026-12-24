@@ -15,15 +15,16 @@ after(() => rmSync(root, { recursive: true, force: true }));
 export const skip = existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed";
 export const last = (request) => JSON.stringify(request.messages.at(-1));
 
-// Plays the replies in order, then says "done". A reply is text or { text }, { cut: text } for text cut at the token limit, a bash command, or another tool.
+// Plays the replies in order, then says "done". A reply is text or { text }, { cut: text } for text cut at the token limit, a bash command, another tool, or a function that makes one of these from the request.
 // `tokens` is what the reply says it used, at a dollar per million.
 export async function model(replies) {
 	const requests = [];
 	const server = createServer((incoming, answer) => {
 		let body = "";
 		incoming.on("data", (data) => (body += data)).on("end", () => {
-			const reply = replies[requests.length] ?? "done";
+			const scripted = replies[requests.length] ?? "done";
 			requests.push(JSON.parse(body));
+			const reply = typeof scripted === "function" ? scripted(requests.at(-1)) : scripted;
 			const [tool, input] = reply.bash ? ["bash", { command: reply.bash }] : [reply.tool, reply.input];
 			const call = tool && [{ index: 0, id: `call${requests.length}`, type: "function", function: { name: tool, arguments: JSON.stringify(input) } }];
 			const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "stub", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
