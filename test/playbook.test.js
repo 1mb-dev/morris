@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { findPi, findProject, stateDirs } from "../lib/box.js";
-import { checkPlaybook, findPlaybook, writeSettings } from "../lib/playbook.js";
+import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
+import { writeSetup } from "../lib/setup.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -37,7 +38,7 @@ function setup(name, gate = BLOCK) {
 }
 
 function check(at, playbook) {
-	writeSettings(at.state, playbook);
+	writeSetup(at.state, playbook);
 	return checkPlaybook({ state: at.state, project: at.project, pi, readFiles: playbook.readFiles }, playbook);
 }
 

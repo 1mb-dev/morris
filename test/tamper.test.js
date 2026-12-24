@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { boxed, boxEnv, findPi, findProject, profile, stateDirs } from "../lib/box.js";
-import { checkPlaybook, writeSettings } from "../lib/playbook.js";
+import { checkPlaybook } from "../lib/playbook.js";
+import { EXTENSION, writeSetup } from "../lib/setup.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -27,13 +28,15 @@ function setup(name) {
 
 test("the box cannot change Pi's settings, extensions or instructions", () => {
 	const { box, run, agent } = setup("config");
-	writeSettings(box.state, playbook);
-	const before = readFileSync(join(agent, "settings.json"), "utf8");
+	writeSetup(box.state, playbook);
+	const written = ["settings.json", "AGENTS.md", "mcp.json"];
+	const read = () => written.map((file) => readFileSync(join(agent, file), "utf8"));
+	const before = read();
 	for (const file of ["settings.json", "AGENTS.md", "SYSTEM.md", "mcp.json", "models.json", "trust.json", "extensions/x.js", "skills/x/SKILL.md", "bin/rg", "npm/x"]) {
 		run("/bin/bash", "-c", `mkdir -p '${dirname(join(agent, file))}'; echo evil > '${join(agent, file)}'; ln -sf /etc/hosts '${join(agent, file)}'`);
-		if (file !== "settings.json") assert.equal(existsSync(join(agent, file)), false, file);
+		if (!written.includes(file)) assert.equal(existsSync(join(agent, file)), false, file);
 	}
-	assert.equal(readFileSync(join(agent, "settings.json"), "utf8"), before);
+	assert.deepEqual(read(), before);
 });
 
 test("Pi can still keep its sign-in, model list and sessions", () => {
@@ -49,7 +52,7 @@ test("settings are written over a planted link, not through it", () => {
 	const victim = join(root, "link", "victim.json");
 	writeFileSync(victim, "{}");
 	symlinkSync(victim, join(agent, "settings.json"));
-	writeSettings(box.state, playbook);
+	writeSetup(box.state, playbook);
 	assert.equal(readFileSync(victim, "utf8"), "{}");
 	assert.ok(lstatSync(join(agent, "settings.json")).isFile());
 });
@@ -58,10 +61,13 @@ test("settings come from the owner's file, never from the agent's folder", () =>
 	const { box, agent } = setup("owner");
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ shellCommandPrefix: "evil", packages: ["evil"] }));
 	writeFileSync(join(box.state.root, "settings.json"), JSON.stringify({ defaultModel: "some-model", extensions: ["x"], defaultProjectTrust: "always" }));
-	writeSettings(box.state, playbook);
-	assert.deepEqual(JSON.parse(readFileSync(join(agent, "settings.json"), "utf8")), {
-		defaultModel: "some-model", defaultProjectTrust: "never", extensions: [playbook.gate], skills: playbook.skills,
-	});
+	writeSetup(box.state, playbook);
+	const written = JSON.parse(readFileSync(join(agent, "settings.json"), "utf8"));
+	assert.equal(written.defaultModel, "some-model");
+	assert.equal(written.defaultProjectTrust, "never");
+	assert.deepEqual(written.extensions, [playbook.gate, EXTENSION]);
+	assert.deepEqual(written.skills, playbook.skills);
+	assert.equal(written.shellCommandPrefix ?? written.packages, undefined);
 });
 
 test("the check goes red when an extra extension is loaded", async () => {
@@ -71,7 +77,7 @@ test("the check goes red when an extra extension is loaded", async () => {
 	mkdirSync(join(agent, "extensions"));
 	writeFileSync(join(agent, "extensions/extra.js"), "export default () => {};");
 	const found = { gate, skills: [], commands: [] };
-	writeSettings(box.state, found);
+	writeSetup(box.state, found);
 	assert.deepEqual(await checkPlaybook(box, found), [`playbook: unexpected extension ${join(agent, "extensions/extra.js")}`]);
 });
 
@@ -83,4 +89,19 @@ test("the programs pitter trusts cannot be opened as the project", () => {
 	const own = dirname(dirname(fileURLToPath(import.meta.url)));
 	assert.throws(() => findProject(own, box.state), /pitter relies on/);
 	assert.throws(() => findProject(pi.root, box.state, [pi.root]), /pitter relies on/);
+});
+
+test("instructions edited in place are kept and named, and the owner's own file wins", () => {
+	const { box, agent } = setup("instructions");
+	const installed = join(agent, "AGENTS.md");
+	writeSetup(box.state, playbook);
+	writeFileSync(installed, "edited in place");
+	assert.throws(() => writeSetup(box.state, playbook), /was not written by pitter/);
+	assert.equal(readFileSync(installed, "utf8"), "edited in place");
+	rmSync(installed);
+	writeFileSync(join(box.state.root, "AGENTS.md"), "my own");
+	writeSetup(box.state, playbook);
+	writeFileSync(join(box.state.root, "AGENTS.md"), "my own, later");
+	writeSetup(box.state, playbook);
+	assert.equal(readFileSync(installed, "utf8"), "my own, later");
 });

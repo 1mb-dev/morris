@@ -2,19 +2,35 @@
 
 The [engineering playbook](https://github.com/vnykmshr/playbook)'s way of working, in a small context, on the [Pi coding agent](https://github.com/earendil-works/pi). It is for jobs that should not carry a large one.
 
-The playbook is the point. Pi supplies the small start, and a box keeps the agent to one project. DeepSeek is the default model and can be swapped.
+The playbook is the point. Pi supplies the small start, and a box keeps the agent to one project. macOS only for now, and not yet used on real work.
 
-Nothing here is ready to use yet. What works today is the check, on macOS. Run it from the project you want to open:
+## What carries the playbook
+
+- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. Your own `~/.pitter/AGENTS.md` replaces it.
+- **Its commands**, as skills the agent opens only when a job needs one.
+- **Done is shown.** When the agent has changed something, pitter runs the project's check before the agent may finish, and hands a failure back once. The check is `git config pitter.check`, or `npm test`, or a Makefile's `check` or `test`.
+- **Start clean.** Uncommitted changes draw a warning at the start.
+- **Ask before it leaves the machine.** The playbook's push gate asks about the pushes and publishes it recognises in bash commands. It misses others, such as `curl -d`.
+
+## Use
+
+You need Pi 1.11.0 and the playbook, v2.40.0 or later, installed with `scripts/install.sh --target agents`. From a project folder:
 
 ```sh
-node <pitter>/bin/pitter.js check
+node <pitter>/bin/pitter.js          # check everything, then start Pi
+node <pitter>/bin/pitter.js check    # only check
+node <pitter>/bin/pitter.js budget   # tokens sent before your first message, 5,000 at most
 ```
 
-It plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it. Then it has Pi load the playbook inside the box, and tries a push against the playbook's gate. It needs the playbook installed with `scripts/install.sh --target agents`.
+pitter keeps its own Pi folder, sign-in included, in `~/.pitter` and leaves `~/.pi` alone. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.pitter/settings.json`. Web search goes to Exa's keyless endpoint.
 
-## What the box does not do
+## The box
 
-- What Pi reads goes to the model's provider. The project's own secrets are inside the box.
+At every start pitter plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it, or Pi does not start.
+
+What the box does not do:
+
+- What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box.
 - The network is open, local ports included, so a command can send what it has read.
 - Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it.
 - `git init`, `git clone`, `git rebase`, `git remote add` and `git push -u` do not work inside, nor do commits in a submodule, because they write to closed parts of `.git`. Tests that create repos fail there, and so does writing a file named `HEAD`.
