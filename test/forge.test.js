@@ -126,10 +126,11 @@ describe("a resumed session", { skip }, () => {
 		};
 		const runs = await Promise.all([
 			play("edit-tracked", { bash: "echo two > kept.js" }),
+			play("edit-and-commit", { bash: "echo two > kept.js && git add kept.js && git commit -qm two" }),
 			play("edit-untracked", { bash: "echo three >> é.js" }),
 			play("asked-for-record", { bash: "echo two > kept.js" }, { record: false }),
 			play("only-todos", { bash: "echo more >> todos/forge/x.md" }, { ignore: false }),
 		]);
-		assert.deepEqual(runs, [1, 1, 1, 0]);
+		assert.deepEqual(runs, [1, 1, 1, 1, 0]);
 	});
 });
