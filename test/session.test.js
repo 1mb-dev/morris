@@ -80,4 +80,14 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 			assert.equal(existsSync(join(remote, "refs/heads/main")), pushed, last(run.requests[1]));
 		});
 	}
-});
+
+	test("a failure is not hidden by what its output goes through", async () => {
+		const at = setup("piped", "true");
+		const run = await session(at, [{ bash: "false | tail -1 && touch committed" }, "ok"]);
+		assert.match(last(run.requests[1]), /exited with code 1/);
+		assert.equal(existsSync(join(at.project, "committed")), false);
+	});
+	test("a push is stopped through a pipe too", async () => {
+		const run = await session(setup("piped-push", "true"), [{ bash: "git push origin main | tail -1" }, "ok"]);
+		assert.match(last(run.requests[1]), /gate|approv|confirm/i);
+	});});

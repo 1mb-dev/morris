@@ -67,7 +67,11 @@ test("settings come from the owner's file, never from the agent's folder", () =>
 	assert.equal(written.defaultProjectTrust, "never");
 	assert.deepEqual(written.extensions, [playbook.gate, EXTENSION]);
 	assert.deepEqual(written.skills, playbook.skills);
-	assert.equal(written.shellCommandPrefix ?? written.packages, undefined);
+	assert.equal(written.shellCommandPrefix, "set -o pipefail");
+	assert.equal(written.packages, undefined);
+	writeFileSync(join(box.state.root, "settings.json"), JSON.stringify({ shellCommandPrefix: "export CI=1" }));
+	writeSetup(box.state, playbook);
+	assert.equal(JSON.parse(readFileSync(join(agent, "settings.json"), "utf8")).shellCommandPrefix, "set -o pipefail\nexport CI=1");
 });
 
 test("the check goes red when an extra extension is loaded", async () => {
