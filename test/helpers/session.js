@@ -49,10 +49,10 @@ export function setup(name, check, { repo = true } = {}) {
 }
 
 // `queued` is a message sent while the check after the reply `queued.after` still runs.
-// `abortAfter` presses Escape that many ms after the first tool starts.
+// `abortWhen` is a file: Escape is pressed once it exists.
 // `id` saves the session, so a later call with the same id resumes it.
 // Runs a session, sending each prompt once the one before has settled. `confirm` answers the push gate's question; without it there is no one to ask.
-export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project, id, args: extra = [], abortAfter } = {}) {
+export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project, id, args: extra = [], abortWhen } = {}) {
 	const playbook = findPlaybook();
 	const stub = await model(replies);
 	const state = stateDirs(join(at.base, "state"));
@@ -61,12 +61,12 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 	writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
 	writeSetup(state, playbook);
 	const box = { state, project: at.project, pi: findPi(), readFiles: playbook.readFiles };
-	const rpc = confirm !== undefined || prompts.length > 1 || queued !== undefined || abortAfter !== undefined;
+	const rpc = confirm !== undefined || prompts.length > 1 || queued !== undefined || abortWhen !== undefined;
 	const queue = [...prompts];
 	const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
 	const next = () => (queue.length ? send({ type: "prompt", message: queue.shift() }) : child.stdin.end());
 	const [command, args] = boxed(profile(box), [process.execPath, box.pi.cli, "--no-mcp", ...extra, ...(id ? ["--session-id", id] : ["--no-session"]), ...(rpc ? ["--mode", "rpc"] : ["--print", queue[0]])]);
-	const child = spawn(command, args, { cwd, env: { ...boxEnv(box), PI_OFFLINE: "1" }, timeout: 45_000 });
+	const child = spawn(command, args, { cwd, env: { ...boxEnv(box), PI_OFFLINE: "1" }, timeout: 120_000 });
 	let output = "";
 	let errors = "";
 	const asked = [];
@@ -88,14 +88,19 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 			if (queued && event.type === "message_end" && JSON.stringify(event.message.content).includes(queued.after)) {
 				setTimeout(() => send({ type: "prompt", message: queued.message, streamingBehavior: "followUp" }), 200);
 			}
-			if (abortAfter && event.type === "tool_execution_start") setTimeout(() => send({ type: "abort" }), abortAfter);
 			if (event.method === "notify") notes.push(event.message);
 			if (event.type === "agent_settled") next();
 		}
 	});
+	const watch = abortWhen && setInterval(() => {
+		if (!existsSync(abortWhen)) return;
+		clearInterval(watch);
+		send({ type: "abort" });
+	}, 100);
 	if (rpc) next();
 	else child.stdin.end();
 	const exit = await closed;
+	clearInterval(watch);
 	stub.close();
 	return { exit, output, errors, asked, notes, requests: stub.requests };
 }

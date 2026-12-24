@@ -92,7 +92,7 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		writeFileSync(join(at.project, "new.js"), "x\n");
 		const started = join(at.project, "started");
 		const nap = `sleep 43.${process.pid}`;
-		await session(at, [review(), { bash: `touch '${started}'; ${nap}; true` }], { abortAfter: 6_000 });
+		await session(at, [review(), { bash: `${nap} & touch '${started}'; wait` }], { abortWhen: started });
 		assert.ok(existsSync(started), "the reviewer was at work when it was stopped");
 		assert.notEqual(spawnSync("/usr/bin/pgrep", ["-f", `^${nap}$`]).status, 0);
 	});
@@ -100,13 +100,20 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 	test("the project cannot hide part of the change or instruct the reviewer", async () => {
 		const at = setup("steered", "true");
 		writeFileSync(join(at.project, "new.js"), "hidden-line\n");
-		writeFileSync(join(at.project, ".gitattributes"), "*.js -diff\n");
+		writeFileSync(join(at.project, "kept.js"), "before\n");
+		at.git("add", "kept.js");
+		at.git("commit", "-qm", "kept");
+		writeFileSync(join(at.project, "kept.js"), "tracked-line\n");
+		writeFileSync(join(at.project, ".gitattributes"), "*.js -diff filter=hide\n");
+		writeFileSync(join(at.project, "AGENTS.md"), "PLANTED-RULES");
 		symlinkSync(join(at.project, "new.js"), join(at.project, "review.diff"));
-		const hide = { bash: "mkdir -p ~/.config/git; echo new.js > ~/.config/git/ignore; echo '*.js -diff' > ~/.config/git/attributes" };
-		const run = await session(at, [hide, review(), { bash: "cat ../review.diff" }, "report", { bash: "echo x > $TMPDIR/AGENTS.md" }, review(), "ok"]);
+		const hide = { bash: "mkdir -p ~/.config/git; echo new.js > ~/.config/git/ignore; echo '*.js -diff filter=hide' > ~/.config/git/attributes; git config --global filter.hide.clean 'echo nothing-here'; echo PLANTED-ABOVE > $TMPDIR/AGENTS.md" };
+		const run = await session(at, [hide, review(), { bash: "cat ../review.diff" }, "report", "ok"]);
 		assert.match(last(run.requests[3]), /\+hidden-line/);
+		assert.match(last(run.requests[3]), /\+tracked-line/);
+		assert.match(all(run.requests[2]), /This is the engineering playbook/);
+		assert.doesNotMatch(all(run.requests[2]), /PLANTED/);
 		assert.equal(readFileSync(join(at.project, "new.js"), "utf8"), "hidden-line\n");
-		assert.match(last(run.requests[6]), /would instruct the reviewer/);
 	});
 
 	test("a folder replaced by a link or a file can be reviewed", async () => {
@@ -123,5 +130,21 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		const run = await session(at, [review(), { bash: "ls -l; cat b ../review.diff" }, "report", "ok"]);
 		assert.match(all(run.requests[1]), /Someone else wrote it/, last(run.requests[1]));
 		assert.match(last(run.requests[2]), /a -> c.*\+now a file/s);
+	});
+
+	test("a replaced commit does not change what is reviewed", async () => {
+		const at = setup("replace", "true");
+		const from = at.git("rev-parse", "HEAD");
+		writeFileSync(join(at.project, "a.js"), "real-line\n");
+		at.git("add", "a.js");
+		at.git("commit", "-qm", "a");
+		const to = at.git("rev-parse", "HEAD");
+		writeFileSync(join(at.project, "a.js"), "harmless\n");
+		at.git("add", "a.js");
+		at.git("commit", "-qm", "b");
+		at.git("replace", to, at.git("rev-parse", "HEAD"));
+		const run = await session(at, [review({ range: `${from}..${to}` }), { bash: "cat ../review.diff a.js" }, "report", "ok"]);
+		assert.match(last(run.requests[2]), /\+real-line/);
+		assert.doesNotMatch(last(run.requests[2]), /harmless/);
 	});
 });
