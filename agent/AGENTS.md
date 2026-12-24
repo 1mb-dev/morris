@@ -20,6 +20,7 @@ This is the engineering playbook, cut to what every job needs. The rest is in th
 - Trust a check only after it has failed once for the right reason.
 - A bug diagnosis or review finding is a claim until you confirm it in the code or by running it.
 - Never leave a known bug, a failing or flaky test, or a warning unmentioned.
+- If something you ran went wrong or touched what it shouldn't, say so first, before the results.
 - Would you use this daily, without apology? If not, it is not done.
 
 ## Stop before anything leaves this machine
