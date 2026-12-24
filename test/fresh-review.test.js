@@ -279,4 +279,11 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.equal(reviewers(run), 2);
 	});
 
+	test("the reviewer is told that its saved findings are handed over", async () => {
+		const at = setup("once", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { bash: NOTE }, "CONFIRMED: off by one, and more", "ok"]);
+		assert.match(last(run.requests[1]), /do not repeat it there/);
+		assert.match(last(run.requests[3]), /and more.*findings\.md.*CONFIRMED: off by one/s);
+	});
 });
