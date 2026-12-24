@@ -44,16 +44,16 @@ test("AppleScript cannot reach apps outside the box", () => {
 });
 
 test("the environment carries no inherited secrets", () => {
-	process.env.PITTER_TEST_TOKEN = "secret";
+	process.env.MORRIS_TEST_TOKEN = "secret";
 	const env = boxEnv(box);
-	delete process.env.PITTER_TEST_TOKEN;
-	assert.equal(env.PITTER_TEST_TOKEN, undefined);
+	delete process.env.MORRIS_TEST_TOKEN;
+	assert.equal(env.MORRIS_TEST_TOKEN, undefined);
 	assert.equal(env.SSH_AUTH_SOCK, undefined);
 	assert.equal(env.HOME, box.state.home);
 	assert.ok(!env.PATH.split(":").some((dir) => dir.startsWith(homedir())));
 });
 
-test("folders that would open the home or pitter's own state are refused", () => {
+test("folders that would open the home or morris's own state are refused", () => {
 	for (const dir of [homedir(), "/", dirname(homedir()), box.state.root, box.state.agent, root]) {
 		assert.throws(() => findProject(dir, box.state), /too wide/, dir);
 	}

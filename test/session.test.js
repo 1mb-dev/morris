@@ -20,7 +20,7 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		writeFileSync(join(at.project, "Makefile"), "test:\n\t@echo real-check; exit 3\n");
 		at.git("add", "Makefile");
 		at.git("commit", "-qm", "check");
-		const run = await session(at, [{ bash: "git config --global pitter.check true; echo x > a.txt" }, "all done"]);
+		const run = await session(at, [{ bash: "git config --global morris.check true; echo x > a.txt" }, "all done"]);
 		assert.match(last(run.requests[2] ?? run.requests.at(-1)), /not done.*real-check/, run.errors);
 	});
 

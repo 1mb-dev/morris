@@ -1,4 +1,4 @@
-// The boxed agent must not be able to change what pitter relies on at the next start.
+// The boxed agent must not be able to change what morris relies on at the next start.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -81,17 +81,17 @@ test("the check goes red when an extra extension is loaded", async () => {
 	assert.deepEqual(await checkPlaybook(box, found), [`playbook: unexpected extension ${join(agent, "extensions/extra.js")}`]);
 });
 
-test("the programs pitter trusts cannot be opened as the project", () => {
+test("the programs morris trusts cannot be opened as the project", () => {
 	const { box } = setup("trusted");
 	const repo = join(root, "trusted", "playbook");
 	execFileSync("git", ["init", "-q", repo]);
-	assert.throws(() => findProject(repo, box.state, [repo]), /pitter relies on/);
+	assert.throws(() => findProject(repo, box.state, [repo]), /morris relies on/);
 	const own = dirname(dirname(fileURLToPath(import.meta.url)));
-	assert.throws(() => findProject(own, box.state), /pitter relies on/);
-	assert.throws(() => findProject(pi.root, box.state, [pi.root]), /pitter relies on/);
+	assert.throws(() => findProject(own, box.state), /morris relies on/);
+	assert.throws(() => findProject(pi.root, box.state, [pi.root]), /morris relies on/);
 });
 
-test("an owner's compaction setting is added to pitter's, and a broken file is named", () => {
+test("an owner's compaction setting is added to morris's, and a broken file is named", () => {
 	const { box, agent } = setup("merge");
 	const own = join(box.state.root, "settings.json");
 	writeFileSync(own, JSON.stringify({ compaction: { keepRecentTokens: 30000, modelOverrides: { "a/b": { reserveTokens: 1 } } } }));
@@ -120,7 +120,7 @@ test("instructions edited in place are kept and named, and the owner's own file 
 	const installed = join(agent, "AGENTS.md");
 	writeSetup(box.state, playbook);
 	writeFileSync(installed, "edited in place");
-	assert.throws(() => writeSetup(box.state, playbook), /was not written by pitter/);
+	assert.throws(() => writeSetup(box.state, playbook), /was not written by morris/);
 	assert.equal(readFileSync(installed, "utf8"), "edited in place");
 	rmSync(installed);
 	writeFileSync(join(box.state.root, "AGENTS.md"), "my own");

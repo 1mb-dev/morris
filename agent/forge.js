@@ -1,4 +1,4 @@
-// What pitter holds a forge arc to. test/forge.test.js fails if pb-forge stops saying so.
+// What morris holds a forge arc to. test/forge.test.js fails if pb-forge stops saying so.
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -19,7 +19,7 @@ export function opened(entries) {
 
 export const unopenedFinders = (files) => (files.has("pb-forge") ? FINDERS.filter((name) => !files.has(name)) : []);
 
-// A record counts whichever deliverable it is for, which pitter cannot tell. An archived one
+// A record counts whichever deliverable it is for, which morris cannot tell. An archived one
 // counts only if it was moved there after `since`, or every arc after the first would pass.
 export function hasRecord(root, since) {
 	const list = (dir) => {

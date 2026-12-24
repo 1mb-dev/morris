@@ -21,7 +21,7 @@ test("an untrusted project comes with a warning off /trust", { skip }, async () 
 describe("the check before done", { concurrency: 3, skip }, () => {
 	test("sees edits made from a subfolder", async () => {
 		const at = setup("subfolder");
-		at.git("config", "pitter.check", count(at));
+		at.git("config", "morris.check", count(at));
 		mkdirSync(join(at.project, "pkg"));
 		await session(at, [{ bash: "echo 1 > new.js" }, "done", { bash: "echo 22222 > new.js" }, "done"], { prompts: ["a", "b"], cwd: join(at.project, "pkg") });
 		assert.equal(counted(at), 2);
@@ -38,7 +38,7 @@ describe("the check before done", { concurrency: 3, skip }, () => {
 	test("sees edits before the first commit", async () => {
 		const at = setup("unborn");
 		at.git("update-ref", "-d", "HEAD");
-		at.git("config", "pitter.check", count(at));
+		at.git("config", "morris.check", count(at));
 		await session(at, [{ bash: "echo 1 > n.js; git add n.js; echo 2 >> n.js" }, "done", { bash: "echo 333 >> n.js" }, "done"], { prompts: ["a", "b"] });
 		assert.equal(counted(at), 2);
 	});
@@ -53,7 +53,7 @@ describe("the check before done", { concurrency: 3, skip }, () => {
 
 	test("does not charge later questions for a failure already reported", async () => {
 		const at = setup("reported");
-		at.git("config", "pitter.check", `${count(at)}; exit 1`);
+		at.git("config", "morris.check", `${count(at)}; exit 1`);
 		const run = await session(at, [{ bash: "echo 1 > n.js" }], { prompts: ["change", "what does it do?", "and why?"] });
 		assert.equal(counted(at), 2);
 		assert.equal(run.requests.length, 5);

@@ -11,8 +11,8 @@ import { runCheck } from "./run-check.js";
 const CHECK_TIMEOUT_MS = 300_000;
 
 // Session entries: the tree as the agent last left it, and the request for a forge record.
-const TREE = "pitter-tree";
-const RECORD = "pitter-record";
+const TREE = "morris-tree";
+const RECORD = "morris-record";
 
 export default function (pi) {
 	addFreshReview(pi, () => root);
@@ -54,7 +54,7 @@ export default function (pi) {
 	// file counts: the agent can write the user-level git settings inside the box. `text` is
 	// what the command runs, where the agent can edit it.
 	async function findCheck() {
-		const chosen = (await git("config", "--local", "--no-includes", "pitter.check"))?.trim();
+		const chosen = (await git("config", "--local", "--no-includes", "morris.check"))?.trim();
 		if (chosen) return { command: chosen, text: chosen };
 		if (existsSync(join(root, "package.json"))) {
 			try {
@@ -73,7 +73,7 @@ export default function (pi) {
 
 	function say(ctx, text) {
 		if (ctx.hasUI) ctx.ui.notify(text, "warning");
-		else console.error(`pitter: ${text}`);
+		else console.error(`morris: ${text}`);
 	}
 
 	// Pi's own run is over by now, so its Escape no longer reaches anything: listen for it here.
@@ -81,7 +81,7 @@ export default function (pi) {
 		running = runCheck(command, { cwd: root, timeoutMs: CHECK_TIMEOUT_MS });
 		let unlisten;
 		if (ctx.hasUI) {
-			ctx.ui.setStatus("pitter", `running ${command} (Esc to stop)`);
+			ctx.ui.setStatus("morris", `running ${command} (Esc to stop)`);
 			unlisten = ctx.ui.onTerminalInput((data) => {
 				if (!matchesKey(data, "escape")) return undefined;
 				running?.stop();
@@ -93,7 +93,7 @@ export default function (pi) {
 		} finally {
 			running = undefined;
 			unlisten?.();
-			if (ctx.hasUI) ctx.ui.setStatus("pitter", undefined);
+			if (ctx.hasUI) ctx.ui.setStatus("morris", undefined);
 		}
 	}
 
@@ -103,13 +103,13 @@ export default function (pi) {
 		await settle();
 		// Pi answers an untrusted project with advice to use /trust, which the box makes it crash on.
 		if (ctx.hasUI && !ctx.isProjectTrusted()) {
-			say(ctx, "ignore Pi's advice to use /trust. pitter never loads a project's own Pi settings or extensions, and saving a choice there closes Pi.");
+			say(ctx, "ignore Pi's advice to use /trust. morris never loads a project's own Pi settings or extensions, and saving a choice there closes Pi.");
 		}
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
 		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
 		known = await findCheck();
-		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config pitter.check '<command>'");
+		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	});
 
 	pi.on("agent_settled", async () => {
@@ -147,7 +147,7 @@ export default function (pi) {
 		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : `failed (exit ${code})`;
 		if (handedBack) {
 			say(ctx, `not done: after one more turn, \`${command}\` still ${why}.`);
-			// With no screen, a script that started pitter has only the exit status to go by.
+			// With no screen, a script that started morris has only the exit status to go by.
 			if (!ctx.hasUI) process.exitCode = 1;
 			return undefined;
 		}
@@ -180,7 +180,7 @@ export default function (pi) {
 		if (now === undefined ? touched : now !== settled) {
 			forgeWork = true;
 			const failure = await checkWork(ctx);
-			if (failure) return hand("pitter-check", failure);
+			if (failure) return hand("morris-check", failure);
 			await settle();
 		}
 		const request = checkForge(ctx);

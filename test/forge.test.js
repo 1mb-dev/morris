@@ -82,7 +82,7 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 		assert.equal(run.errors, "");
 	});
 
-	test("is described by the playbook the way pitter expects", () => {
+	test("is described by the playbook the way morris expects", () => {
 		const text = readFileSync(command("pb-forge"), "utf8");
 		assert.match(text, /one file per deliverable at `todos\/forge\/\{slug\}\.md`/);
 		assert.match(text, /`todos\/done\/forge-<slug>\.md`/);

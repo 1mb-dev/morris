@@ -9,7 +9,7 @@ import { runGroup } from "./run-check.js";
 
 const LIMITER = fileURLToPath(new URL("review-limit.js", import.meta.url));
 const TIMEOUT_MS = 1_200_000;
-const LIMIT = 0.3; // dollars, unless the owner sets pitter.reviewLimit
+const LIMIT = 0.3; // dollars, unless the owner sets morris.reviewLimit
 const GRACE_MS = 3_000;
 const TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 const NOT_NOTES = [".", ":(exclude,top)todos"];
@@ -79,9 +79,9 @@ export function addFreshReview(pi, getRoot) {
 
 	// In .git/config, like the project's check, where the agent cannot write.
 	async function spendingLimit() {
-		const text = (await git(["config", "--local", "--no-includes", "pitter.reviewLimit"], [0, 1])).trim();
+		const text = (await git(["config", "--local", "--no-includes", "morris.reviewLimit"], [0, 1])).trim();
 		const limit = text ? Number(text) : LIMIT;
-		if (!(limit > 0)) throw new Error(`git config pitter.reviewLimit is "${text}": give an amount in dollars, such as 0.30`);
+		if (!(limit > 0)) throw new Error(`git config morris.reviewLimit is "${text}": give an amount in dollars, such as 0.30`);
 		return limit;
 	}
 
@@ -90,11 +90,11 @@ export function addFreshReview(pi, getRoot) {
 		const agentDir = process.env.PI_CODING_AGENT_DIR;
 		const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
 		const gate = settings.extensions?.find((path) => path.endsWith("/pi-gate.js"));
-		if (!gate) throw new Error("the push gate is not in pitter's settings, so no second agent is started");
+		if (!gate) throw new Error("the push gate is not in morris's settings, so no second agent is started");
 		const active = pi.getActiveTools();
 		const tools = TOOLS.filter((tool) => active.includes(tool));
 		if (!tools.length) throw new Error("none of the tools a reviewer needs is switched on in this session");
-		// The change may edit the project's AGENTS.md, so only pitter's own instructions are loaded as such.
+		// The change may edit the project's AGENTS.md, so only morris's own instructions are loaded as such.
 		const args = [process.argv[1], "--print", "--mode", "json", "--no-session", "--no-extensions", "--extension", gate, "--extension", LIMITER, "--no-context-files", "--append-system-prompt", join(agentDir, "AGENTS.md"), "--tools", tools.join(","), "--model", `${ctx.model.provider}/${ctx.model.id}`, "--thinking", pi.getThinkingLevel(), TASK];
 		const usage = {};
 		let report = "";
@@ -105,7 +105,7 @@ export function addFreshReview(pi, getRoot) {
 			cwd: dir,
 			timeoutMs: TIMEOUT_MS,
 			graceMs: GRACE_MS,
-			env: { PITTER_REVIEW_LIMIT: String(limit) },
+			env: { MORRIS_REVIEW_LIMIT: String(limit) },
 			onOutput(data) {
 				const lines = (pending + data).split("\n");
 				pending = lines.pop();

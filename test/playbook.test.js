@@ -83,6 +83,6 @@ test("neither the playbook nor its installed skills can be opened as the project
 	const at = setup("overlap");
 	const { trusted } = findPlaybook(at.skills);
 	for (const dir of [at.repo, at.skills, join(at.skills, "pb-one"), join(root, "overlap")]) {
-		assert.throws(() => findProject(dir, stateDirs(join(root, "overlap-state")), trusted), /pitter relies on/, dir);
+		assert.throws(() => findProject(dir, stateDirs(join(root, "overlap-state")), trusted), /morris relies on/, dir);
 	}
 });

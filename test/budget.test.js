@@ -6,7 +6,7 @@ const tool = { type: "function", function: { name: "read", description: "x".repe
 
 test("every part of a request is counted, except the first message", () => {
 	const system = `base ${"b".repeat(395)}\nRULES\n<available_skills>${"s".repeat(400)}</available_skills>`;
-	const request = { messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text: "pitter-first-message" }] }], tools: [tool] };
+	const request = { messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text: "morris-first-message" }] }], tools: [tool] };
 	const { parts, tools, total } = measure(request, "RULES\n");
 	assert.deepEqual(tools, ["read"]);
 	assert.equal(parts["AGENTS.md"], 2);

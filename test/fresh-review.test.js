@@ -161,15 +161,15 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 	test("the owner sets the limit, and the last word is not cut off by it", async () => {
 		const at = setup("own-limit", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");
-		at.git("config", "pitter.reviewLimit", "0.1");
+		at.git("config", "morris.reviewLimit", "0.1");
 		const over = await session(at, [review(), { bash: "true", tokens: 150_000 }, "ok"]);
 		assert.match(last(over.requests[2]), /not finished.*\$0\.10/s);
 		assert.match(last(over.requests[2]), /left no findings/);
 		const final = await session(at, [review(), { text: "FULL REPORT", tokens: 150_000 }, "ok"]);
 		assert.match(last(final.requests[2]), /FULL REPORT/);
-		at.git("config", "pitter.reviewLimit", "lots");
+		at.git("config", "morris.reviewLimit", "lots");
 		const wrong = await session(at, [review(), "ok"]);
-		assert.match(last(wrong.requests[1]), /pitter\.reviewLimit.*lots/);
+		assert.match(last(wrong.requests[1]), /morris\.reviewLimit.*lots/);
 	});
 
 	test("findings that were only saved to the file are not lost", async () => {

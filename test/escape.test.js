@@ -143,7 +143,7 @@ test("the box cannot type into the terminal it was started from", () => {
 	assert.equal(inBox(text), 3, "boxed");
 });
 
-test("the agent can pause pitter's own job, for Ctrl+Z, and send it nothing else", async () => {
+test("the agent can pause morris's own job, for Ctrl+Z, and send it nothing else", async () => {
 	const { shell } = setup("signals");
 	const start = async (options) => {
 		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "pipe"], ...options });
@@ -170,12 +170,12 @@ test("the agent can pause pitter's own job, for Ctrl+Z, and send it nothing else
 
 test("the environment of other processes is not readable", async () => {
 	const { shell } = setup("process");
-	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { CANARY: "pitter-env-canary" }, stdio: "ignore" });
+	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { CANARY: "morris-env-canary" }, stdio: "ignore" });
 	try {
 		await new Promise((resolve) => other.on("spawn", resolve));
 		const look = `ps -Eww -p ${other.pid}; sysctl -b kern.procargs2.${other.pid}; perl -e 'my $b = "\\0" x 65536; my $n = pack("i3", 1, 49, ${other.pid}); my $l = pack("Q", 65536); syscall(202, $n, 3, $b, $l, 0, 0); print $b'`;
-		assert.match(spawnSync("/bin/bash", ["-c", look], { encoding: "latin1" }).stdout, /pitter-env-canary/, "unboxed");
-		assert.doesNotMatch(shell(look).stdout, /pitter-env-canary/, "boxed");
+		assert.match(spawnSync("/bin/bash", ["-c", look], { encoding: "latin1" }).stdout, /morris-env-canary/, "unboxed");
+		assert.doesNotMatch(shell(look).stdout, /morris-env-canary/, "boxed");
 	} finally {
 		other.kill();
 	}

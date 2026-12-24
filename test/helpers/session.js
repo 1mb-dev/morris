@@ -45,7 +45,7 @@ export function setup(name, check, { repo = true } = {}) {
 	git("init", "-q", "-b", "main");
 	git("config", "user.name", "a");
 	git("config", "user.email", "a@example.com");
-	if (check) git("config", "pitter.check", check);
+	if (check) git("config", "morris.check", check);
 	git("commit", "-q", "--allow-empty", "-m", "start");
 	return { base, project, git };
 }

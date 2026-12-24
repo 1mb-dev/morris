@@ -9,10 +9,10 @@ import { checkBox } from "../lib/check.js";
 import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
 import { writeSetup } from "../lib/setup.js";
 
-const USAGE = `Usage: pitter [Pi arguments]   check the box and the playbook, then start Pi in this project
-       pitter check            only check: plant test files, prove the box keeps them out,
+const USAGE = `Usage: morris [Pi arguments]   check the box and the playbook, then start Pi in this project
+       morris check            only check: plant test files, prove the box keeps them out,
                                prove Pi loads the playbook and its push gate
-       pitter budget           count the tokens sent before your first message`;
+       morris budget           count the tokens sent before your first message`;
 
 async function check(box, playbook) {
 	const problems = (await Promise.all([checkBox(box), checkPlaybook(box, playbook)])).flat();
@@ -64,6 +64,6 @@ async function main(args) {
 try {
 	process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
-	console.error(`pitter: ${error.message}`);
+	console.error(`morris: ${error.message}`);
 	process.exitCode = 1;
 }

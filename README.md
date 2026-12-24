@@ -1,4 +1,4 @@
-# pitter
+# morris
 
 The [engineering playbook](https://github.com/vnykmshr/playbook)'s way of working, in a small context, on the [Pi coding agent](https://github.com/earendil-works/pi). It is for jobs that should not carry a large one.
 
@@ -6,11 +6,11 @@ The playbook is the point. Pi supplies the small start, and a box keeps the agen
 
 ## What carries the playbook
 
-- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. Your own `~/.pitter/AGENTS.md` replaces it.
+- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. Your own `~/.morris/AGENTS.md` replaces it.
 - **Its commands**, as skills the agent opens only when a job needs one.
-- **Done is shown.** When the agent has changed something, pitter runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config pitter.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
+- **Done is shown.** When the agent has changed something, morris runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config morris.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
 - **A forge arc keeps its record.** When the agent opened `pb-forge`, did work and left no record in `todos/forge/`, it is sent back once to write it. You are told if `pb-review` or `pb-preflight` was never opened in the session.
-- **A review by someone else.** `fresh_review` starts a second agent on a copy of the change. It is not given the conversation, `todos/`, git history or installed packages. It runs in the same box, with the push gate and the tools the first one has, so it could still find and change the project itself. Each review costs a run of its own and ends, between model calls, once that passes $0.30, or what you set with `git config pitter.reviewLimit`; the agent then gets what it had saved. A model without prices in Pi has no such limit, only 20 minutes.
+- **A review by someone else.** `fresh_review` starts a second agent on a copy of the change. It is not given the conversation, `todos/`, git history or installed packages. It runs in the same box, with the push gate and the tools the first one has, so it could still find and change the project itself. Each review costs a run of its own and ends, between model calls, once that passes $0.30, or what you set with `git config morris.reviewLimit`; the agent then gets what it had saved. A model without prices in Pi has no such limit, only 20 minutes.
 - **Start clean.** Uncommitted changes draw a warning at the start, unless they are what a resumed session left behind.
 - **Ask before it leaves the machine.** The playbook's push gate asks about the pushes and publishes it recognises in bash commands. It misses others, such as `curl -d`.
 
@@ -19,21 +19,21 @@ The playbook is the point. Pi supplies the small start, and a box keeps the agen
 You need Pi 1.11.0 and the playbook, v2.40.0 or later, installed with `scripts/install.sh --target agents`. From a project folder:
 
 ```sh
-node <pitter>/bin/pitter.js          # check everything, then start Pi
-node <pitter>/bin/pitter.js check    # only check
-node <pitter>/bin/pitter.js budget   # tokens sent before your first message, 5,000 at most,
+node <morris>/bin/morris.js          # check everything, then start Pi
+node <morris>/bin/morris.js check    # only check
+node <morris>/bin/morris.js budget   # tokens sent before your first message, 5,000 at most,
                                       without the project's own AGENTS.md
 ```
 
-pitter keeps its own Pi folder, sign-in included, in `~/.pitter` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others; the sign-in, the model list and the search log are shared. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.pitter/settings.json`. Web search goes to Exa's keyless endpoint.
+morris keeps its own Pi folder, sign-in included, in `~/.morris` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others; the sign-in, the model list and the search log are shared. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.morris/settings.json`. Web search goes to Exa's keyless endpoint.
 
 ## The box
 
-At every start pitter plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it, or Pi does not start.
+At every start morris plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it, or Pi does not start.
 
 What the box does not do:
 
-- What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box, and so is Pi's sign-in: give pitter a key of its own that you can revoke.
+- What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box, and so is Pi's sign-in: give morris a key of its own that you can revoke.
 - The network is open, local ports included, so a command can send what it has read.
 - The agent writes to your terminal, so its output can set the window title or, in some terminals, the clipboard. It cannot type into it.
 - Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it.
