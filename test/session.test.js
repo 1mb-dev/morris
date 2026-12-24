@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { pipefail } from "../agent/pipes.js";
 import { last, session, setup, skip } from "./helpers/session.js";
 
 describe("a session in the box", { concurrency: 3, skip }, () => {
@@ -86,6 +87,7 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		const run = await session(at, [{ bash: "false | tail -1 && touch committed" }, "ok"]);
 		assert.match(last(run.requests[1]), /exited with code 1/);
 		assert.equal(existsSync(join(at.project, "committed")), false);
+		assert.doesNotMatch(JSON.stringify(run.requests[1].messages), /pipefail/, "the agent sees the command it wrote");
 	});
 
 	test("a push is stopped through a pipe too", async () => {
@@ -98,5 +100,15 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		const run = await session(at, [{ bash: 'd=$(mktemp -d) && [ -d "$d" ] && echo DIR; f=$(mktemp -t foo) && [ -f "$f" ] && echo PREFIX; echo mktemp > s.sh; bash s.sh && echo CHILD' }, "ok"]);
 		assert.match(last(run.requests[1]), /DIR.*PREFIX.*CHILD/s);
 		assert.equal(run.errors, "");
+	});
+
+	test("a pipe that stops reading early is no failure, and the owner's shell need not be bash", async () => {
+		const at = setup("early", "true");
+		const early = { bash: "if yes | grep -q y; then echo FOUND; fi; yes | head -1 && echo NEXT" };
+		const run = await session(at, [early, "ok"]);
+		assert.match(last(run.requests[1]), /FOUND.*NEXT/s);
+		assert.ok(pipefail("npm test 2>&1 | tail -5") && pipefail("npm test | grep -E '^ℹ' && echo ok"));
+		for (const text of ["a | head -1", "a | grep -q b", "a | grep -im1 b", "a | rg --quiet b", "a | sed '1d;5q'", "a | awk '{print; exit}'", "npm test"]) assert.equal(pipefail(text), "", text);
+		assert.equal(spawnSync("/bin/dash", ["-c", `${pipefail("a | tail")}echo works`], { encoding: "utf8" }).stdout, "works\n");
 	});
 });
