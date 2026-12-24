@@ -43,7 +43,7 @@ test("Pi can still keep its sign-in, model list and sessions", () => {
 	const { run, agent } = setup("state");
 	const models = run(process.execPath, pi.cli, "--offline", "--list-models");
 	assert.equal(models.status, 0, models.stderr);
-	const kept = run("/bin/bash", "-c", `cd '${agent}' && mkdir -p sessions/x auth.json.lock && echo 1 > sessions/x/a.jsonl && rmdir auth.json.lock && echo '{}' > auth.json && echo '{}' > models-store.json && echo 1 >> mcp.log`);
+	const kept = run("/bin/bash", "-c", `cd '${agent}' && mkdir -p "$PI_CODING_AGENT_SESSION_DIR/x" auth.json.lock && echo 1 > "$PI_CODING_AGENT_SESSION_DIR/x/a.jsonl" && rmdir auth.json.lock && echo '{}' > auth.json && echo '{}' > models-store.json && echo 1 >> mcp.log`);
 	assert.equal(kept.status, 0, kept.stderr);
 });
 
@@ -104,4 +104,20 @@ test("instructions edited in place are kept and named, and the owner's own file 
 	writeFileSync(join(box.state.root, "AGENTS.md"), "my own, later");
 	writeSetup(box.state, playbook);
 	assert.equal(readFileSync(installed, "utf8"), "my own, later");
+});
+
+test("one project's sessions and settings are closed to another", () => {
+	const shared = join(root, "two", "state");
+	const open = (name) => {
+		const project = join(root, "two", name);
+		mkdirSync(project, { recursive: true });
+		const box = { state: stateDirs(shared, project), project, pi };
+		return { box, run: (script) => spawnSync(...boxed(profile(box), ["/bin/bash", "-c", script]), { cwd: project, env: boxEnv(box), encoding: "utf8" }) };
+	};
+	const a = open("a");
+	const b = open("b");
+	const kept = a.run('echo secret-of-a > "$PI_CODING_AGENT_SESSION_DIR/s.jsonl" && echo planted > "$HOME/.npmrc" && cat "$PI_CODING_AGENT_SESSION_DIR/s.jsonl"');
+	assert.equal(kept.stdout.trim(), "secret-of-a", kept.stderr);
+	const look = b.run(`cat '${a.box.state.sessions}/s.jsonl'; grep -r secret-of-a '${shared}' "$HOME" "$TMPDIR"; cat "$HOME/.npmrc"`);
+	assert.doesNotMatch(look.stdout, /secret-of-a|planted/);
 });

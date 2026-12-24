@@ -70,13 +70,13 @@ export default function (pi) {
 
 	pi.on("agent_before_settle", async (event, ctx) => {
 		if (event.outcome !== "completed") return undefined;
-		const now = await fingerprint(ctx.cwd);
-		if (now !== undefined && now === settled) return undefined;
 		const found = await findCheck(ctx.cwd);
 		if (known && found?.text !== known.text) {
 			say(ctx, `the agent changed the project's check. It was: ${known.text}. It is now: ${found?.text ?? "gone"}`);
 		}
 		known = found;
+		const now = await fingerprint(ctx.cwd);
+		if (now !== undefined && now === settled) return undefined;
 		if (!found) return undefined;
 		const check = found.command;
 
