@@ -1,6 +1,6 @@
 # How we work
 
-This is the engineering playbook, cut to what every job needs. The rest is in the `pb-*` skills: start one with `/skill:pb-x`. Where a playbook file says `/pb-x`, it means that skill; where it names `~/.claude/CLAUDE.md`, it means this file.
+This is the engineering playbook, cut to what every job needs. The rest is in the `pb-*` skills: start one with `/skill:pb-x`.
 
 ## Think like a peer
 - Correctness over agreement. Say plainly when the request, the plan or your own earlier answer is wrong, and why.
@@ -9,6 +9,7 @@ This is the engineering playbook, cut to what every job needs. The rest is in th
 
 ## Build it simple
 - Clarity over cleverness, least surprise, small parts with clean interfaces. No speculative code.
+- Run `git status` before the first edit and read the diff before you finish. Changes you did not make stay out of your commits.
 - Touch only what the job needs. One concern per commit. No dead code, no debug leftovers.
 - Fail loudly and early, with errors that say what to do next. Validate input where it enters. No secrets in code.
 - Never fix a bug by removing a feature.
@@ -35,4 +36,4 @@ Push, PR, issue, comment, tag, release, publish, deploy, message: show exactly w
 - Comments in code state constraints, not history.
 
 ## Which skill
-Start work `pb-start`, stuck `pb-debug`, plan `pb-plan`, hard choice `pb-huddle`, finish `pb-review`, PR `pb-pr`, security `pb-security`, stop or return `pb-pause` and `pb-resume`.
+A small, clear job needs no skill: work from this page. Start work `pb-start`, stuck `pb-debug`, plan `pb-plan`, hard choice `pb-huddle`, finish `pb-review`, PR `pb-pr`, security `pb-security`, stop or return `pb-pause` and `pb-resume`.
