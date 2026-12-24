@@ -22,6 +22,8 @@ export default function (pi) {
 	let touched = false; // outside git, whether a tool ran since then
 	let handedBack = false;
 	let forgeWork = false; // work was done that the finder notice has not covered yet
+	let built; // the project's files the last time the finder notice looked
+	let hasBuilt = false; // they changed since, and the notice has not covered it yet
 	let noticed = ""; // the finders last named to the owner
 	let known; // the project's check as the owner last saw it
 	let running;
@@ -45,7 +47,21 @@ export default function (pi) {
 		return hash.digest("hex");
 	}
 
+	// The files, committed or not, without the two places that a plan alone changes.
+	async function projectFiles() {
+		const parts = [];
+		for (const args of [["ls-files", "-s"], ["diff"], ["ls-files", "--others", "--exclude-standard"]]) {
+			parts.push((await git(...args, "--", ".", ":(exclude,top)todos", ":(exclude,top).gitignore")) ?? "");
+		}
+		for (const name of parts[2].split("\n").filter(Boolean)) {
+			const file = statSync(join(root, name), { throwIfNoEntry: false });
+			if (file) parts.push(`${file.size} ${file.mtimeMs}`);
+		}
+		return parts.join("\0");
+	}
+
 	async function settle() {
+		built = await projectFiles();
 		settled = await fingerprint();
 		touched = false;
 	}
@@ -160,13 +176,17 @@ export default function (pi) {
 		const files = opened(entries);
 		const worked = forgeWork;
 		forgeWork = false;
+		const didBuild = hasBuilt;
+		hasBuilt = false;
 		if (!files.has("pb-forge") || !worked) return undefined;
 		// The session's own start: an arc may have been closed before a resume.
 		const began = Date.parse(ctx.sessionManager.getHeader()?.timestamp) || 0;
 		if (!hasRecord(root, began) && !entries.some((entry) => entry.customType === RECORD)) {
 			forgeWork = true; // the notice below still has to cover it
+			hasBuilt = didBuild;
 			return "You opened pb-forge, and it has no record: there is no file for this deliverable under todos/forge/. Write it now, as pb-forge describes it, and see that git ignores todos/. Do nothing else. Then end with your last message again, its questions included.";
 		}
+		if (!didBuild) return undefined;
 		const missing = unopenedFinders(files);
 		const names = missing.join(" and ");
 		if (names && names !== noticed) say(ctx, `forge: ${names} not opened in this session. Self-gate asks for ${missing.length > 1 ? "them" : "it"} every time. Next: ${missing.map((name) => `/skill:${name}`).join(", then ")}`);
@@ -180,6 +200,7 @@ export default function (pi) {
 		const now = await fingerprint();
 		if (now === undefined ? touched : now !== settled) {
 			forgeWork = true;
+			if (now === undefined || (await projectFiles()) !== built) hasBuilt = true;
 			const failure = await checkWork(ctx);
 			if (failure) return hand("morris-check", failure);
 			await settle();

@@ -30,7 +30,7 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 
 	test("names the finders that were not opened, to the owner only, after work was done", async () => {
 		const at = setup("finders", "true");
-		const run = await session(at, [open("pb-forge", "pb-review"), RECORD, "done", "just talk"], { prompts: ["go", "why?"] });
+		const run = await session(at, [open("pb-forge", "pb-review"), RECORD, { bash: "echo x > a.js" }, "done", "just talk"], { prompts: ["go", "why?"] });
 		const lines = run.notes.filter((note) => note.startsWith("forge:"));
 		assert.equal(lines.length, 1, JSON.stringify(run.notes));
 		assert.match(lines[0], /pb-preflight not opened.*Next: \/skill:pb-preflight$/);
@@ -99,5 +99,16 @@ describe("a resumed session", { skip }, () => {
 		writeFileSync(join(at.project, "mine.txt"), "x");
 		const mixed = await session(at, ["hello"], { id: "s1" });
 		assert.match(mixed.errors, /2 uncommitted change/);
+	});
+
+	test("says nothing of the finders while only the plan is written, and does once something is built", async () => {
+		const named = (run) => run.notes.filter((note) => note.startsWith("forge:"));
+		const save = { bash: "git add .gitignore && git commit -qm ignore" };
+		const run = await session(setup("planning", "true"), [open("pb-forge"), RECORD, "your call?", save, "ok"], { prompts: ["plan", "save it"] });
+		assert.deepEqual(named(run), []);
+		const built = await session(setup("built", "true"), [open("pb-forge"), RECORD, "your call?", { bash: "echo x > a.js" }, "done"], { prompts: ["plan", "build"] });
+		assert.equal(named(built).length, 1, JSON.stringify(built.notes));
+		const early = await session(setup("before-forge", "true"), [{ bash: "echo x > a.js" }, "done", open("pb-forge"), RECORD, "your call?"], { prompts: ["fix", "plan"] });
+		assert.deepEqual(named(early), []);
 	});
 });
