@@ -140,7 +140,7 @@ export function addFreshReview(pi, getRoot, say) {
 		const findings = join(dirname(dir), "findings.md");
 		// The change may edit the project's AGENTS.md, so only morris's own instructions are loaded as such.
 		const args = [process.argv[1], "--print", "--mode", "json", "--no-session", "--no-extensions", "--extension", gate, "--extension", LIMITER, "--no-context-files", "--append-system-prompt", join(agentDir, "AGENTS.md"), "--tools", tools.join(","), "--model", `${ctx.model.provider}/${ctx.model.id}`, "--thinking", pi.getThinkingLevel(), task(findings)];
-		if (reviews >= MAX_REVIEWS) throw new Error("Two fresh reviews have run since the owner's last message, and that is the most. Stop here: tell the owner what is still open, which changes no one has reviewed, and what you would do, and ask.");
+		if (reviews >= MAX_REVIEWS) throw new Error("Two fresh reviews were started since the owner's last message, and that is the most. Stop here: tell the owner what is still open, which changes no one has reviewed, and what you would do, and ask.");
 		reviews++;
 		const usage = {};
 		let report = "";

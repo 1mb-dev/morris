@@ -256,7 +256,7 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		const at = setup("cap", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");
 		const run = await session(at, [review(), "R1", review(), "R2", review(), "I stop", review(), "R3", "ok"], { prompts: ["go", "go on"] });
-		assert.match(last(run.requests[5]), /Two fresh reviews have run.*ask/);
+		assert.match(last(run.requests[5]), /Two fresh reviews were started.*ask/);
 		assert.equal(reviewers(run), 3, "one more after the owner's next message");
 	});
 

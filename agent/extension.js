@@ -52,10 +52,10 @@ export default function (pi) {
 	// The files, committed or not, without the two places that a plan alone changes.
 	async function projectFiles() {
 		const parts = [];
-		for (const args of [["ls-files", "-s"], ["diff"], ["ls-files", "--others", "--exclude-standard"]]) {
+		for (const args of [["ls-files", "-s"], ["diff"], ["ls-files", "-z", "--others", "--exclude-standard"]]) {
 			parts.push((await git(...args, "--", ".", ":(exclude,top)todos", ":(exclude,top).gitignore")) ?? "");
 		}
-		for (const name of parts[2].split("\n").filter(Boolean)) {
+		for (const name of parts[2].split("\0").filter(Boolean)) {
 			const file = statSync(join(root, name), { throwIfNoEntry: false });
 			if (file) parts.push(`${file.size} ${file.mtimeMs}`);
 		}

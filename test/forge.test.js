@@ -111,4 +111,25 @@ describe("a resumed session", { skip }, () => {
 		const early = await session(setup("before-forge", "true"), [{ bash: "echo x > a.js" }, "done", open("pb-forge"), RECORD, "your call?"], { prompts: ["fix", "plan"] });
 		assert.deepEqual(named(early), []);
 	});
+
+	test("counts every kind of edit as building, and nothing under todos", async () => {
+		const named = (run) => run.notes.filter((note) => note.startsWith("forge:")).length;
+		const play = async (name, build, { ignore = true, record = true } = {}) => {
+			const at = setup(name, "true");
+			writeFileSync(join(at.project, "kept.js"), "one\n");
+			writeFileSync(join(at.project, "é.js"), "one\n");
+			at.git("add", "kept.js");
+			at.git("commit", "-qm", "kept");
+			const plan = ignore ? RECORD : { bash: "mkdir -p todos/forge; echo stage > todos/forge/x.md" };
+			const replies = record ? [open("pb-forge"), plan, "your call?", build, "done"] : [open("pb-forge"), build, "done", RECORD, "done"];
+			return named(await session(at, replies, { prompts: record ? ["plan", "build"] : ["go", "why?"] }));
+		};
+		const runs = await Promise.all([
+			play("edit-tracked", { bash: "echo two > kept.js" }),
+			play("edit-untracked", { bash: "echo three >> é.js" }),
+			play("asked-for-record", { bash: "echo two > kept.js" }, { record: false }),
+			play("only-todos", { bash: "echo more >> todos/forge/x.md" }, { ignore: false }),
+		]);
+		assert.deepEqual(runs, [1, 1, 1, 0]);
+	});
 });
