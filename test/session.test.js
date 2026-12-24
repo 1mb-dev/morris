@@ -87,7 +87,16 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		assert.match(last(run.requests[1]), /exited with code 1/);
 		assert.equal(existsSync(join(at.project, "committed")), false);
 	});
+
 	test("a push is stopped through a pipe too", async () => {
 		const run = await session(setup("piped-push", "true"), [{ bash: "git push origin main | tail -1" }, "ok"]);
 		assert.match(last(run.requests[1]), /gate|approv|confirm/i);
-	});});
+	});
+
+	test("mktemp works, for the agent, its scripts and the project's check", async () => {
+		const at = setup("mktemp", "mktemp > /dev/null");
+		const run = await session(at, [{ bash: 'd=$(mktemp -d) && [ -d "$d" ] && echo DIR; f=$(mktemp -t foo) && [ -f "$f" ] && echo PREFIX; echo mktemp > s.sh; bash s.sh && echo CHILD' }, "ok"]);
+		assert.match(last(run.requests[1]), /DIR.*PREFIX.*CHILD/s);
+		assert.equal(run.errors, "");
+	});
+});

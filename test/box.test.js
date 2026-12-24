@@ -50,7 +50,18 @@ test("the environment carries no inherited secrets", () => {
 	assert.equal(env.MORRIS_TEST_TOKEN, undefined);
 	assert.equal(env.SSH_AUTH_SOCK, undefined);
 	assert.equal(env.HOME, box.state.home);
-	assert.ok(!env.PATH.split(":").some((dir) => dir.startsWith(homedir())));
+	const path = env.PATH.split(":");
+	const shims = join(import.meta.dirname, "../agent/bin");
+	assert.equal(path.indexOf(shims), path.indexOf("/usr/bin") - 1, "beside the command it stands in for");
+	assert.ok(!path.some((dir) => dir !== shims && dir.startsWith(homedir())));
+});
+
+test("mktemp's stand-in uses the project's temp folder and leaves a template where it was", () => {
+	const run = (...args) => spawnSync(join(import.meta.dirname, "../agent/bin/mktemp"), args, { encoding: "utf8", env: { TMPDIR: box.state.tmp } }).stdout?.trim() ?? "";
+	for (const args of [["-u"], ["-d", "-u"], ["-u", "-t", "foo"], ["-dut", "foo"]]) assert.equal(dirname(run(...args)), box.state.tmp, args.join(" "));
+	assert.match(run("-u", "foo.XXXX"), /^foo\.\w{4}$/);
+	assert.equal(dirname(run("-u", join(project, "foo.XXXX"))), project);
+	assert.equal(dirname(run("-u", "-p", project, "foo.XXXX")), project);
 });
 
 test("folders that would open the home or morris's own state are refused", () => {

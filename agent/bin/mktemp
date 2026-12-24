@@ -1,0 +1,12 @@
+#!/bin/sh
+# macOS's mktemp ignores TMPDIR when it is given no template. With one, -p would move the file.
+value=
+for arg; do
+	if [ "$value" ]; then value=; continue; fi
+	case $arg in
+		-[pt] | -[dqu][pt] | -[dqu][dqu][pt]) value=1 ;;
+		-*) ;;
+		*) exec /usr/bin/mktemp "$@" ;;
+	esac
+done
+exec /usr/bin/mktemp -p "$TMPDIR" "$@"
