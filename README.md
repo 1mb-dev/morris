@@ -10,7 +10,7 @@ macOS only for now, and not yet used on real work.
 
 ## What carries the playbook
 
-- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session, with the voice described in [`docs/voice.md`](docs/voice.md). Your own `~/.morris/AGENTS.md` replaces both.
+- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session, with a short version of the voice in [`docs/voice.md`](docs/voice.md). Your own `~/.morris/AGENTS.md` replaces both.
 - **Its commands**, as skills the agent opens only when a job needs one.
 - **Done is shown.** When the agent has changed something, morris runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config morris.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
 - **A forge arc keeps its record.** When the agent opened `pb-forge`, did work and left no record in `todos/forge/`, it is sent back once to write it. You are told if `pb-review` or `pb-preflight` was never opened in the session, and how to open it.
