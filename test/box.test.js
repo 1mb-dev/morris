@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -54,6 +54,14 @@ test("the environment carries no inherited secrets", () => {
 	const shims = join(import.meta.dirname, "../agent/bin");
 	assert.equal(path.indexOf(shims), path.indexOf("/usr/bin") - 1, "beside the command it stands in for");
 	assert.ok(!path.some((dir) => dir !== shims && dir.startsWith(homedir())));
+});
+
+test("a morris in a folder that would split PATH does not start", () => {
+	const copy = join(root, "co:lon");
+	for (const part of ["agent", "bin", "lib", "package.json"]) cpSync(join(import.meta.dirname, "..", part), join(copy, part), { recursive: true });
+	const { status, stderr } = spawnSync(process.execPath, [join(copy, "bin/morris.js"), "check"], { cwd: project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(root, "colon-state") } });
+	assert.match(stderr, /cannot run from a folder with ":"/);
+	assert.equal(status, 1);
 });
 
 test("mktemp's stand-in uses the project's temp folder and leaves a template where it was", () => {
