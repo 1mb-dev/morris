@@ -167,9 +167,10 @@ export default function (pi) {
 			forgeWork = true; // the notice below still has to cover it
 			return "You opened pb-forge, and it has no record: there is no file for this deliverable under todos/forge/. Write it now, as pb-forge describes it, and see that git ignores todos/. Do nothing else. Then end with your last message again, its questions included.";
 		}
-		const missing = unopenedFinders(files).join(" and ");
-		if (missing && missing !== noticed) say(ctx, `forge: ${missing} not opened in this session. Self-gate asks for ${missing.includes(" ") ? "them" : "it"} every time.`);
-		noticed = missing;
+		const missing = unopenedFinders(files);
+		const names = missing.join(" and ");
+		if (names && names !== noticed) say(ctx, `forge: ${names} not opened in this session. Self-gate asks for ${missing.length > 1 ? "them" : "it"} every time. Next: ${missing.map((name) => `/skill:${name}`).join(", then ")}`);
+		noticed = names;
 		return undefined;
 	}
 

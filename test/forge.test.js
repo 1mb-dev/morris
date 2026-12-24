@@ -33,7 +33,7 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 		const run = await session(at, [open("pb-forge", "pb-review"), RECORD, "done", "just talk"], { prompts: ["go", "why?"] });
 		const lines = run.notes.filter((note) => note.startsWith("forge:"));
 		assert.equal(lines.length, 1, JSON.stringify(run.notes));
-		assert.match(lines[0], /pb-preflight/);
+		assert.match(lines[0], /pb-preflight not opened.*Next: \/skill:pb-preflight$/);
 		assert.doesNotMatch(lines[0], /pb-review/);
 		assert.ok(run.requests.every((request) => !/not opened/.test(JSON.stringify(request.messages))));
 	});
