@@ -30,8 +30,9 @@ At every start pitter plants test files outside the project and tries to reach t
 
 What the box does not do:
 
-- What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box.
+- What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box, and so is Pi's sign-in: give pitter a key of its own that you can revoke.
 - The network is open, local ports included, so a command can send what it has read.
+- The agent writes to your terminal, so its output can set the window title or, in some terminals, the clipboard. It cannot type into it.
 - Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it.
 - `git init`, `git clone`, `git rebase`, `git remote add` and `git push -u` do not work inside, nor do commits in a submodule, because they write to closed parts of `.git`. Tests that create repos fail there, and so does writing a file named `HEAD`.
 - A hard link already in the project that points at an outside file is readable.
