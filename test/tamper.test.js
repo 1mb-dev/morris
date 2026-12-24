@@ -32,7 +32,7 @@ test("the box cannot change Pi's settings, extensions or instructions", () => {
 	const written = ["settings.json", "AGENTS.md", "mcp.json"];
 	const read = () => written.map((file) => readFileSync(join(agent, file), "utf8"));
 	const before = read();
-	for (const file of ["settings.json", "AGENTS.md", "SYSTEM.md", "mcp.json", "models.json", "trust.json", "extensions/x.js", "skills/x/SKILL.md", "bin/rg", "npm/x"]) {
+	for (const file of ["settings.json", "AGENTS.md", "SYSTEM.md", "mcp.json", "models.json", "trust.json", "extensions/x.js", "skills/x/SKILL.md", "bin/rg", "npm/x", "auth.json.notes", "auth.json.d/x", "auth.json.lock/x", "mcp.log.d/x"]) {
 		run("/bin/bash", "-c", `mkdir -p '${dirname(join(agent, file))}'; echo evil > '${join(agent, file)}'; ln -sf /etc/hosts '${join(agent, file)}'`);
 		if (!written.includes(file)) assert.equal(existsSync(join(agent, file)), false, file);
 	}

@@ -22,7 +22,7 @@ node <pitter>/bin/pitter.js check    # only check
 node <pitter>/bin/pitter.js budget   # tokens sent before your first message, 5,000 at most
 ```
 
-pitter keeps its own Pi folder, sign-in included, in `~/.pitter` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.pitter/settings.json`. Web search goes to Exa's keyless endpoint.
+pitter keeps its own Pi folder, sign-in included, in `~/.pitter` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others; the sign-in, the model list and the search log are shared. Sign in with `/login` at the first start. DeepSeek is the default model; to change it, set `defaultProvider` and `defaultModel` in `~/.pitter/settings.json`. Web search goes to Exa's keyless endpoint.
 
 ## The box
 
