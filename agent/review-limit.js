@@ -1,5 +1,6 @@
 // Loaded in the fresh reviewer only. Ends it once its cost passes the limit: after the commands of
-// the turn, which may be saving a finding, and before the next paid call.
+// the turn, which may be saving a finding, and before the next paid call. Summarising a long session
+// is a paid call that ends no turn, so it is switched off.
 export default function (pi) {
 	const limit = Number(process.env.MORRIS_REVIEW_LIMIT);
 	let spent = 0;
@@ -7,4 +8,5 @@ export default function (pi) {
 		spent += event.message.usage?.cost?.total ?? 0;
 		if (event.message.stopReason === "toolUse" && spent > limit) ctx.abort();
 	});
+	pi.on("session_before_compact", () => ({ cancel: true }));
 }

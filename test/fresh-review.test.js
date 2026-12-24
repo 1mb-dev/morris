@@ -179,4 +179,14 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.match(last(run.requests[3]), /findings are in.*CONFIRMED: off by one/s);
 		assert.doesNotMatch(last(run.requests[3]), /not finished/);
 	});
+
+	test("a long review is not summarised, a paid call that the limit cannot see", async () => {
+		const at = setup("long", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		at.git("config", "morris.reviewLimit", "5");
+		const long = { bash: "head -c 45000 /dev/zero | tr '\\0' x", tokens: 120_000 };
+		const run = await session(at, [review(), long, long, long, long, "FULL REPORT", "ok"]);
+		assert.equal(run.requests.length, 7, "one request for each scripted reply");
+		assert.match(last(run.requests[6]), /FULL REPORT/);
+	});
 });
