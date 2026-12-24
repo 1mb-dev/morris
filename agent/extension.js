@@ -91,6 +91,10 @@ export default function (pi) {
 		root = ctx.cwd;
 		root = (await git("rev-parse", "--show-toplevel"))?.trimEnd() || ctx.cwd;
 		await settle();
+		// Pi answers an untrusted project with advice to use /trust, which the box makes it crash on.
+		if (ctx.hasUI && !ctx.isProjectTrusted()) {
+			say(ctx, "ignore Pi's advice to use /trust. pitter never loads a project's own Pi settings or extensions, and saving a choice there closes Pi.");
+		}
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		if (dirty) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
 		known = await findCheck();

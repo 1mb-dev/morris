@@ -37,4 +37,5 @@ What the box does not do:
 - Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it.
 - `git init`, `git clone`, `git rebase`, `git remote add` and `git push -u` do not work inside, nor do commits in a submodule, because they write to closed parts of `.git`. Tests that create repos fail there, and so does writing a file named `HEAD`.
 - A hard link already in the project that points at an outside file is readable.
+- A project's own Pi settings, extensions and skills are never loaded. Pi may say the project is not trusted and suggest `/trust`: ignore it, saving a choice there closes Pi.
 - `sandbox-exec` is marked deprecated by Apple. The check is what says it still works on your system.

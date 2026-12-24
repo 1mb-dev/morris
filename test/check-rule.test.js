@@ -10,6 +10,14 @@ const count = (at) => `echo r >> '${join(at.project, ".git/objects/count")}'`;
 const runs = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").length - 1 : 0);
 const counted = (at) => runs(join(at.project, ".git/objects/count"));
 
+test("an untrusted project comes with a warning off /trust", { skip }, async () => {
+	const at = setup("untrusted", "true");
+	mkdirSync(join(at.project, ".pi"));
+	writeFileSync(join(at.project, ".pi/settings.json"), "{}");
+	const run = await session(at, ["hi", "hi"], { prompts: ["a", "b"] });
+	assert.equal(run.notes.filter((note) => note.includes("ignore Pi's advice to use /trust")).length, 1);
+});
+
 describe("the check before done", { concurrency: 3, skip }, () => {
 	test("sees edits made from a subfolder", async () => {
 		const at = setup("subfolder");
