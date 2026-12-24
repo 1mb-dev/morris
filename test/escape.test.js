@@ -143,15 +143,28 @@ test("the box cannot type into the terminal it was started from", () => {
 	assert.equal(inBox(text), 3, "boxed");
 });
 
-test("signals reach pitter's own job, so Ctrl+Z works, and no other process", async () => {
+test("the agent can pause pitter's own job, for Ctrl+Z, and send it nothing else", async () => {
 	const { shell } = setup("signals");
-	const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+	const start = async (options) => {
+		const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "pipe"], ...options });
+		child.errors = "";
+		child.stderr.on("data", (data) => (child.errors += data));
+		await new Promise((resolve) => child.on("spawn", resolve));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		return child;
+	};
+	const job = await start();
+	const other = await start({ detached: true });
 	try {
-		await new Promise((resolve) => other.on("spawn", resolve));
-		assert.equal(shell(`kill -0 ${process.pid}`).status, 0, "own job");
-		assert.notEqual(shell(`kill -0 ${other.pid}`).status, 0, "another process");
+		// USR1 makes Node open a debugger, which would run code outside the box.
+		for (const signal of ["USR1", "TERM", "KILL", "INT", "HUP"]) assert.notEqual(shell(`kill -${signal} ${job.pid}`).status, 0, signal);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.doesNotMatch(job.errors, /Debugger listening/);
+		assert.equal(shell(`kill -TSTP ${job.pid}`).status, 0, "pause");
+		assert.notEqual(shell(`kill -TSTP ${other.pid}`).status, 0, "another process");
 	} finally {
-		other.kill();
+		job.kill("SIGKILL");
+		other.kill("SIGKILL");
 	}
 });
 
