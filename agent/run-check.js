@@ -15,7 +15,8 @@ export function runGroup(file, args, { cwd, timeoutMs, graceMs = 0, env, onOutpu
 		try {
 			process.kill(-child.pid, name);
 		} catch (error) {
-			if (error.code !== "ESRCH") throw error;
+			// macOS says EPERM for a group that has died and is not cleared away yet.
+			if (!["ESRCH", "EPERM"].includes(error.code)) throw error;
 		}
 	};
 	let killer;

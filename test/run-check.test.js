@@ -8,16 +8,18 @@ const run = (command, timeoutMs = 10_000) => runCheck(command, { cwd: tmpdir(), 
 const alive = (seconds) => spawnSync("/usr/bin/pgrep", ["-f", `^sleep ${seconds}$`]).status === 0;
 
 test("a check that runs too long is stopped with everything it started", async () => {
-	const { done } = run("sleep 41.17 & sleep 41.17; true", 300);
+	const nap = `41.17${process.pid}`;
+	const { done } = run(`sleep ${nap} & sleep ${nap}; true`, 300);
 	assert.equal((await done).ended, "timeout");
-	assert.equal(alive("41.17"), false);
+	assert.equal(alive(nap), false);
 });
 
 test("a check can be stopped", async () => {
-	const { done, stop } = run("sleep 41.19; true");
+	const nap = `41.19${process.pid}`;
+	const { done, stop } = run(`sleep ${nap}; true`);
 	setTimeout(stop, 200);
 	assert.equal((await done).ended, "stopped");
-	assert.equal(alive("41.19"), false);
+	assert.equal(alive(nap), false);
 });
 
 test("a failure on one stream is not pushed out by noise on the other", async () => {
@@ -49,4 +51,15 @@ test("a stopped program leaves nothing of its group behind, even when it ends fi
 	await done;
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	assert.notEqual(spawnSync("/usr/bin/pgrep", ["-f", `^${nap}$`]).status, 0);
+});
+
+test("a group that has just died, which macOS answers with EPERM, counts as stopped", async (t) => {
+	const kill = process.kill.bind(process);
+	t.mock.method(process, "kill", (pid, name) => {
+		kill(pid, name);
+		throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+	});
+	const { done, stop } = run("sleep 9");
+	assert.doesNotThrow(() => stop());
+	assert.equal((await done).ended, "stopped");
 });
