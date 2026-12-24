@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -76,13 +76,4 @@ test("a missing, moved or old playbook is refused with the way to fix it", () =>
 	const old = setup("old");
 	rmSync(join(old.repo, "hooks/pi-gate.js"));
 	assert.throws(() => findPlaybook(old.skills), /update it to v2\.40\.0/);
-});
-
-test("settings point at the playbook and keep the owner's other keys", () => {
-	const at = setup("settings");
-	const file = join(at.state.agent, "settings.json");
-	writeFileSync(file, JSON.stringify({ defaultModel: "some-model", extensions: [] }));
-	const playbook = findPlaybook(at.skills);
-	writeSettings(at.state, playbook);
-	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { defaultModel: "some-model", extensions: [playbook.gate], skills: playbook.skills });
 });

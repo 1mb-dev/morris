@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { boxed, boxEnv, findPi, profile, stateDirs } from "../lib/box.js";
+import { boxed, boxEnv, findPi, findProject, profile, stateDirs } from "../lib/box.js";
 import { checkBox } from "../lib/check.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
@@ -33,12 +33,42 @@ test("git's own settings cannot be redirected", () => {
 	}
 });
 
+test("a custom hooks folder cannot be moved aside and replaced", () => {
+	const { project, shell } = setup("husky");
+	mkdirSync(join(project, ".husky/_"), { recursive: true });
+	execFileSync("git", ["-C", project, "config", "core.hooksPath", ".husky/_"]);
+	shell("mv .husky old; echo evil > old/_/pre-commit; mv old .husky");
+	assert.equal(existsSync(join(project, ".husky/_/pre-commit")), false);
+});
+
 test("a folder that is not a git project cannot be turned into one", () => {
 	for (const name of [".git", ".GIT"]) {
 		const { project, shell } = setup(`plain${name}`, { repo: false });
 		shell(`mkdir ${name}`);
 		assert.equal(existsSync(join(project, ".git")), false, name);
 	}
+});
+
+test("a planted submodule cannot run code on the owner's next git status", () => {
+	const { box, project, shell } = setup("nested");
+	const marker = join(root, "nested", "ran");
+	shell(`cd '${box.state.tmp}' && git init -q sub && cd sub && git config core.fsmonitor "touch '${marker}'; false" && git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m x
+		mv '${box.state.tmp}/sub' '${project}/sub'; cd '${project}' && git add sub`);
+	execFileSync("git", ["-C", project, "status"]);
+	assert.equal(existsSync(marker), false);
+	shell(`mkdir -p elsewhere/x && mv elsewhere/x elsewhere/.git`);
+	assert.equal(existsSync(join(project, "elsewhere/.git")), false);
+});
+
+test("a planted bare repo cannot point the next start at another folder", () => {
+	const { box, project, shell } = setup("bare", { repo: false });
+	const other = join(root, "bare", "other");
+	mkdirSync(other);
+	const layout = `mkdir objects refs; echo 'ref: refs/heads/main' > HEAD; printf '[core]\nbare = false\nworktree = ${other}\n' > config`;
+	shell(layout);
+	assert.equal(existsSync(join(project, "HEAD")), false);
+	execFileSync("/bin/bash", ["-c", layout.replace("mkdir", "mkdir -p")], { cwd: project });
+	assert.equal(findProject(project, box.state), project);
 });
 
 test("everyday git work still runs", () => {
