@@ -10,6 +10,7 @@ const TAIL = 2_000;
 export default function (pi) {
 	let settled; // the state of the tree the last time there was nothing left to say about it
 	let handedBack = false;
+	let known; // the project's check as the owner last saw it
 
 	const git = async (cwd, ...args) => {
 		const run = await pi.exec("git", args, { cwd });
@@ -29,21 +30,23 @@ export default function (pi) {
 		return hash.digest("hex");
 	}
 
-	// The owner's choice sits in .git/config, which the box keeps the agent out of.
+	// The owner's choice sits in .git/config, which the box keeps the agent out of. Only that
+	// file counts: the agent can write the user-level git settings inside the box. `text` is
+	// what the command runs, where the agent can edit it.
 	async function findCheck(cwd) {
-		const chosen = (await git(cwd, "config", "pitter.check"))?.trim();
-		if (chosen) return chosen;
+		const chosen = (await git(cwd, "config", "--local", "--no-includes", "pitter.check"))?.trim();
+		if (chosen) return { command: chosen, text: chosen };
 		if (existsSync(join(cwd, "package.json"))) {
 			try {
-				const script = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).scripts?.test;
-				if (script && !script.includes("no test specified")) return "npm test";
+				const text = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).scripts?.test;
+				if (text && !text.includes("no test specified")) return { command: "npm test", text };
 			} catch {
 				// A broken package.json has no check to offer; the agent may be halfway through writing it.
 			}
 		}
 		if (existsSync(join(cwd, "Makefile"))) {
-			const target = readFileSync(join(cwd, "Makefile"), "utf8").match(/^(check|test):/m)?.[1];
-			if (target) return `make ${target}`;
+			const [text, target] = readFileSync(join(cwd, "Makefile"), "utf8").match(/^(check|test):.*(?:\n\t.*)*/m) ?? [];
+			if (target) return { command: `make ${target}`, text };
 		}
 		return undefined;
 	}
@@ -57,7 +60,8 @@ export default function (pi) {
 		settled = await fingerprint(ctx.cwd);
 		const dirty = (await git(ctx.cwd, "status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		if (dirty) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
-		if (!(await findCheck(ctx.cwd))) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config pitter.check '<command>'");
+		known = await findCheck(ctx.cwd);
+		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config pitter.check '<command>'");
 	});
 
 	pi.on("before_agent_start", () => {
@@ -68,8 +72,13 @@ export default function (pi) {
 		if (event.outcome !== "completed") return undefined;
 		const now = await fingerprint(ctx.cwd);
 		if (now !== undefined && now === settled) return undefined;
-		const check = await findCheck(ctx.cwd);
-		if (!check) return undefined;
+		const found = await findCheck(ctx.cwd);
+		if (known && found?.text !== known.text) {
+			say(ctx, `the agent changed the project's check. It was: ${known.text}. It is now: ${found?.text ?? "gone"}`);
+		}
+		known = found;
+		if (!found) return undefined;
+		const check = found.command;
 
 		const run = await pi.exec("bash", ["-c", check], { cwd: ctx.cwd, timeout: CHECK_TIMEOUT_MS, signal: ctx.signal });
 		if (run.code === 0) {

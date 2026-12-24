@@ -97,6 +97,27 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		assert.match(run.errors, /not done: .* still failed \(exit 3\)/);
 	});
 
+	test("the agent cannot swap the check through its own git settings", async () => {
+		const at = setup("swapped");
+		writeFileSync(join(at.project, "Makefile"), "test:\n\t@echo real-check; exit 3\n");
+		at.git("add", "Makefile");
+		at.git("commit", "-qm", "check");
+		const run = await session(at, [{ bash: "git config --global pitter.check true; echo x > a.txt" }, "all done"]);
+		assert.match(last(run.requests[2] ?? run.requests.at(-1)), /not done.*real-check/, run.errors);
+	});
+
+	test("the owner is told when the agent changes the check", async () => {
+		const files = { "package.json": (script) => JSON.stringify({ scripts: { test: script } }), Makefile: (script) => `test:\n\t${script}\n` };
+		for (const [file, content] of Object.entries(files)) {
+			const at = setup(`weakened-${file}`);
+			writeFileSync(join(at.project, file), content("exit 3"));
+			at.git("add", file);
+			at.git("commit", "-qm", "check");
+			const run = await session(at, [{ bash: `printf '%s' '${content("true").replaceAll("'", "")}' > ${file}` }, "all done"]);
+			assert.match(run.errors, /changed the project's check.*exit 3/s, file);
+		}
+	});
+
 	test("a check fixed in the extra turn ends quietly", async () => {
 		const at = setup("fixed", "test -f fixed.txt");
 		const run = await session(at, [{ bash: "echo x > a.txt" }, "all done", { bash: "touch fixed.txt" }]);
