@@ -36,4 +36,4 @@ Push, PR, issue, comment, tag, release, publish, deploy, message: show exactly w
 - Comments in code state constraints, not history.
 
 ## Which skill
-A small, clear job needs no skill: work from this page. Start work `pb-start`, stuck `pb-debug`, plan `pb-plan`, hard choice `pb-huddle`, finish `pb-review`, PR `pb-pr`, security `pb-security`, stop or return `pb-pause` and `pb-resume`.
+A small, clear job needs no skill: work from this page. Start work `pb-start`, stuck `pb-debug`, plan `pb-plan`, hard choice `pb-huddle`, finish `pb-review`, PR `pb-pr`, security `pb-security`, stop or return `pb-pause` and `pb-resume`. Your list shows the common skills. Any other `pb-x` that a command names is installed beside them.
