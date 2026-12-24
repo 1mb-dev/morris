@@ -211,4 +211,20 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		assert.equal(run.requests.length, 7, "one request for each scripted reply");
 		assert.match(last(run.requests[6]), /FULL REPORT/);
 	});
+
+	test("the limit is not blamed for a review that ended for another reason", async () => {
+		const at = setup("reason", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		for (const [reply, reason] of [[{ cut: "No findings so f", tokens: 400_000 }, /not finished: it was cut off/], [{ text: " ", tokens: 400_000 }, /not finished: it ended without a report/]]) {
+			const run = await session(at, [review(), reply, "ok"]);
+			assert.match(last(run.requests[2]), reason);
+		}
+	});
+
+	test("the agent cannot raise the spending limit", async () => {
+		const at = setup("raised", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [{ bash: "git config --global morris.reviewLimit 99" }, review(), { bash: "true", tokens: 400_000 }, "ok"]);
+		assert.match(last(run.requests[3]), /not finished.*its limit of \$0\.30/s);
+	});
 });

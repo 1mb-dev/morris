@@ -120,6 +120,7 @@ export function addFreshReview(pi, getRoot) {
 		let report = "";
 		let lastWords = "";
 		let problem = "";
+		let lastStop = "";
 		let pending = "";
 		const { done, stop } = runGroup(process.execPath, args, {
 			cwd: dir,
@@ -135,6 +136,7 @@ export function addFreshReview(pi, getRoot) {
 					if (message.usage) add(usage, message.usage);
 					report = message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n").trim();
 					lastWords = report || lastWords;
+					lastStop = message.stopReason;
 					problem = message.errorMessage ?? (message.stopReason === "stop" ? "" : `it was cut off (${message.stopReason})`);
 				}
 			},
@@ -153,7 +155,7 @@ export function addFreshReview(pi, getRoot) {
 		let why = problem || `it ended without a report\n${output.slice(-500)}`;
 		if (ended === "timeout") why = `it was stopped after ${TIMEOUT_MS / 60_000} minutes`;
 		else if (ended === "stopped") why = "it was stopped";
-		else if (spent > limit) why = `it was stopped at $${spent.toFixed(3)}, past its limit of $${limit.toFixed(2)}`;
+		else if (spent > limit && ["toolUse", "aborted"].includes(lastStop)) why = `it was stopped at $${spent.toFixed(3)}, past its limit of $${limit.toFixed(2)}`;
 		const words = lastWords && `Its last words, which may be cut off:\n\n${lastWords}`;
 		return answer([`The fresh review has not finished: ${why}. This does not count as a review.`, saved, words, !saved && !words && "It left no findings."], { isError: true });
 	}
