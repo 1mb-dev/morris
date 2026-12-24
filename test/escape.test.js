@@ -41,12 +41,21 @@ test("a custom hooks folder cannot be moved aside and replaced", () => {
 	assert.equal(existsSync(join(project, ".husky/_/pre-commit")), false);
 });
 
-test("a custom hooks folder that does not exist yet cannot be planted", () => {
-	for (const [i, name] of [".husky", ".HUSKY"].entries()) {
-		const { project, shell } = setup(`missing${i}`);
-		execFileSync("git", ["-C", project, "config", "core.hooksPath", ".husky/_"]);
-		shell(`mkdir -p old/_; echo evil > old/_/pre-commit; mv old ${name}`);
-		assert.equal(existsSync(join(project, ".husky/_/pre-commit")), false, name);
+test("a custom hooks folder that does not exist yet is refused, since its name cannot be guarded", () => {
+	const { box, project } = setup("missing");
+	execFileSync("git", ["-C", project, "config", "core.hooksPath", ".husky/_"]);
+	assert.throws(() => findProject(project, box.state), /mkdir -p '.*\.husky\/_'/);
+	mkdirSync(join(project, ".husky/_"), { recursive: true });
+	assert.equal(findProject(project, box.state), project);
+});
+
+test("a repo cannot be built in the open parts of .git and moved out", () => {
+	const { project, shell } = setup("staged");
+	for (const [i, dir] of ["objects/x", "refs/x", "refs/remotes/x", "logs/x", "logs"].entries()) {
+		const out = join(project, `out${i}`);
+		shell(`mkdir -p .git/${dir}; cd .git/${dir} && echo 'ref: refs/heads/main' > HEAD; mkdir -p objects refs .git; echo x > .git/config; cd '${project}'; mv .git/${dir} '${out}'`);
+		assert.equal(existsSync(join(out, "HEAD")), false, `${dir} HEAD`);
+		assert.equal(existsSync(join(out, ".git")), false, `${dir} .git`);
 	}
 });
 
