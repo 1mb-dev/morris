@@ -1,15 +1,19 @@
 # morris
 
-The [engineering playbook](https://github.com/vnykmshr/playbook)'s way of working, in a small context, on the [Pi coding agent](https://github.com/earendil-works/pi). It is for jobs that should not carry a large one.
+morris skips a beat. The check doesn't.
 
-The playbook is the point. Pi supplies the small start, and a box keeps the agent to one project. macOS only for now, and not yet used on real work.
+morris is the [Pi coding agent](https://github.com/earendil-works/pi) carrying an [engineering playbook](https://github.com/vnykmshr/playbook), boxed to one project. When he has changed something, your project's own check runs before he finishes. If no check is found, you are told at the start. A failure goes back to him once. If it still fails, you are told it is not done.
+
+Every start begins with a failed escape: the launcher tries to reach files outside the project, and if one attempt gets out, Pi does not start.
+
+macOS only for now, and not yet used on real work.
 
 ## What carries the playbook
 
-- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. Your own `~/.morris/AGENTS.md` replaces it.
+- **Its rules**, distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session, with the voice described in [`docs/voice.md`](docs/voice.md). Your own `~/.morris/AGENTS.md` replaces both.
 - **Its commands**, as skills the agent opens only when a job needs one.
 - **Done is shown.** When the agent has changed something, morris runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config morris.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
-- **A forge arc keeps its record.** When the agent opened `pb-forge`, did work and left no record in `todos/forge/`, it is sent back once to write it. You are told if `pb-review` or `pb-preflight` was never opened in the session.
+- **A forge arc keeps its record.** When the agent opened `pb-forge`, did work and left no record in `todos/forge/`, it is sent back once to write it. You are told if `pb-review` or `pb-preflight` was never opened in the session, and how to open it.
 - **A review by someone else.** `fresh_review` starts a second agent on a copy of the change. It is not given the conversation, `todos/`, git history or installed packages. It runs in the same box, with the push gate and the tools the first one has, so it could still find and change the project itself. Each review costs a run of its own and ends, between model calls, once that passes $0.30, or what you set with `git config morris.reviewLimit`; the agent then gets what it had saved. A model without prices in Pi has no such limit, only 20 minutes.
 - **Start clean.** Uncommitted changes draw a warning at the start, unless they are what a resumed session left behind.
 - **Ask before it leaves the machine.** The playbook's push gate asks about the pushes and publishes it recognises in bash commands. It misses others, such as `curl -d`.
