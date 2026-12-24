@@ -4,13 +4,13 @@ The [engineering playbook](https://github.com/vnykmshr/playbook)'s way of workin
 
 The playbook is the point. Pi supplies the small start, and a box keeps the agent to one project. DeepSeek is the default model and can be swapped.
 
-Nothing here is ready to use yet. What works today is the box and its check, on macOS:
+Nothing here is ready to use yet. What works today is the check, on macOS:
 
 ```sh
 node bin/pitter.js check
 ```
 
-It plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it.
+It plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it. Then it has Pi load the playbook inside the box, and tries a push against the playbook's gate. It needs the playbook installed with `scripts/install.sh --target agents`.
 
 ## What the box does not do
 
