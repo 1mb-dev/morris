@@ -70,14 +70,14 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		const at = setup("silent", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");
 		const run = await session(at, [review(), " ", "ok"]);
-		assert.match(last(run.requests.at(-1)), /no report/);
+		assert.match(last(run.requests.at(-1)), /not finished.*without a report/);
 	});
 
 	test("a report cut at the token limit is a failure, not a pass", async () => {
 		const at = setup("cut", "true");
 		writeFileSync(join(at.project, "new.js"), "x\n");
 		const run = await session(at, [review(), { cut: "No findings so f" }, "ok"]);
-		assert.match(last(run.requests.at(-1)), /no report.*cut off/);
+		assert.match(last(run.requests.at(-1)), /not finished.*cut off.*No findings so f/s);
 	});
 
 	test("the reviewer gets no tool the owner switched off", async () => {
@@ -146,5 +146,37 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		const run = await session(at, [review({ range: `${from}..${to}` }), { bash: "cat ../review.diff a.js" }, "report", "ok"]);
 		assert.match(last(run.requests[2]), /\+real-line/);
 		assert.doesNotMatch(last(run.requests[2]), /harmless/);
+	});
+
+	const NOTE = "echo 'CONFIRMED: off by one' >> ../findings.md";
+
+	test("one that reaches its spending limit is stopped, and hands over what it had confirmed", async () => {
+		const at = setup("limit", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { bash: "echo one", tokens: 200_000 }, { bash: NOTE, tokens: 200_000 }, "ok", "never asked"]);
+		assert.equal(run.requests.length, 4, "no request after the limit");
+		assert.match(last(run.requests[3]), /not finished.*\$0\.400.*\$0\.30.*CONFIRMED: off by one/s);
+	});
+
+	test("the owner sets the limit, and the last word is not cut off by it", async () => {
+		const at = setup("own-limit", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		at.git("config", "pitter.reviewLimit", "0.1");
+		const over = await session(at, [review(), { bash: "true", tokens: 150_000 }, "ok"]);
+		assert.match(last(over.requests[2]), /not finished.*\$0\.10/s);
+		assert.match(last(over.requests[2]), /left no findings/);
+		const final = await session(at, [review(), { text: "FULL REPORT", tokens: 150_000 }, "ok"]);
+		assert.match(last(final.requests[2]), /FULL REPORT/);
+		at.git("config", "pitter.reviewLimit", "lots");
+		const wrong = await session(at, [review(), "ok"]);
+		assert.match(last(wrong.requests[1]), /pitter\.reviewLimit.*lots/);
+	});
+
+	test("findings that were only saved to the file are not lost", async () => {
+		const at = setup("saved", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { bash: NOTE }, "The findings are in ../findings.md", "ok"]);
+		assert.match(last(run.requests[3]), /findings are in.*CONFIRMED: off by one/s);
+		assert.doesNotMatch(last(run.requests[3]), /not finished/);
 	});
 });

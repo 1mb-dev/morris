@@ -8,8 +8,8 @@ export const runCheck = (command, options) => runGroup("bash", ["-c", command], 
 // no terminal to write over. Resolves with `ended`: "passed", "failed", "timeout" or "stopped".
 // `graceMs` is for a program whose children sit in groups of their own, as Pi's do: it is asked
 // to end, so that it can stop them, and killed only after that time.
-export function runGroup(file, args, { cwd, timeoutMs, graceMs = 0, onOutput = () => {} }) {
-	const child = spawn(file, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+export function runGroup(file, args, { cwd, timeoutMs, graceMs = 0, env, onOutput = () => {} }) {
+	const child = spawn(file, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	let reason;
 	const signal = (name) => {
 		try {

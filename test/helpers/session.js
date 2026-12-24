@@ -15,7 +15,8 @@ after(() => rmSync(root, { recursive: true, force: true }));
 export const skip = existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed";
 export const last = (request) => JSON.stringify(request.messages.at(-1));
 
-// Plays the replies in order, then says "done". A reply is text, { cut: text } for text cut at the token limit, a bash command, or another tool.
+// Plays the replies in order, then says "done". A reply is text or { text }, { cut: text } for text cut at the token limit, a bash command, or another tool.
+// `tokens` is what the reply says it used, at a dollar per million.
 export async function model(replies) {
 	const requests = [];
 	const server = createServer((incoming, answer) => {
@@ -26,8 +27,9 @@ export async function model(replies) {
 			const [tool, input] = reply.bash ? ["bash", { command: reply.bash }] : [reply.tool, reply.input];
 			const call = tool && [{ index: 0, id: `call${requests.length}`, type: "function", function: { name: tool, arguments: JSON.stringify(input) } }];
 			const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "stub", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+			const used = `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "stub", choices: [], usage: { prompt_tokens: reply.tokens ?? 0, completion_tokens: 0, total_tokens: reply.tokens ?? 0 } })}\n\n`;
 			answer.writeHead(200, { "content-type": "text/event-stream" });
-			answer.end(`${chunk(call ? { role: "assistant", tool_calls: call } : { role: "assistant", content: reply.cut ?? reply })}${chunk({}, call ? "tool_calls" : (reply.cut ? "length" : "stop"))}data: [DONE]\n\n`);
+			answer.end(`${chunk(call ? { role: "assistant", tool_calls: call } : { role: "assistant", content: reply.cut ?? reply.text ?? reply })}${chunk({}, call ? "tool_calls" : (reply.cut ? "length" : "stop"))}${used}data: [DONE]\n\n`);
 		});
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -58,7 +60,7 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 	const state = stateDirs(join(at.base, "state"));
 	// The model is swapped with the owner's settings file alone; models.json only describes the stand-in.
 	writeFileSync(join(state.root, "settings.json"), JSON.stringify({ defaultProvider: "stub", defaultModel: "stub" }));
-	writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
+	writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub", cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } }] } } }));
 	writeSetup(state, playbook);
 	const box = { state, project: at.project, pi: findPi(), readFiles: playbook.readFiles };
 	const rpc = confirm !== undefined || prompts.length > 1 || queued !== undefined || abortWhen !== undefined;
