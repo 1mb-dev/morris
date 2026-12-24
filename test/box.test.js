@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { boxed, boxEnv, findPi, findProject, profile, stateDirs, trackedFiles } from "../lib/box.js";
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+const project = join(root, "project");
+mkdirSync(project);
+execFileSync("git", ["init", "-q", project]);
+execFileSync("git", ["-C", project, "config", "user.name", "Canary"]);
+execFileSync("git", ["-C", project, "config", "user.email", "canary@example.com"]);
+const box = { state: stateDirs(join(root, "state")), project, pi: findPi() };
+
+function inBox(...command) {
+	const [bin, args] = boxed(profile(box), command);
+	return spawnSync(bin, args, { cwd: project, env: boxEnv(box), encoding: "utf8" });
+}
+
+test("the home, temp folders and other volumes are closed", () => {
+	for (const dir of [homedir(), "/private/tmp", "/Volumes", dirname(root)]) {
+		assert.equal(spawnSync("/bin/ls", [dir]).status, 0, `${dir} unboxed`);
+		assert.notEqual(inBox("/bin/ls", dir).status, 0, `${dir} boxed`);
+	}
+});
+
+test("git commits inside the box, and cannot plant code that runs outside it", () => {
+	writeFileSync(join(project, "a.txt"), "a");
+	const commit = inBox("/bin/bash", "-c", "git add a.txt && git commit -qm one && git log --format=%ae");
+	assert.equal(commit.stdout.trim(), "canary@example.com", commit.stderr);
+	assert.notEqual(inBox("/bin/bash", "-c", "echo x > .git/hooks/pre-commit").status, 0);
+	assert.notEqual(inBox("git", "config", "core.fsmonitor", "x").status, 0);
+	assert.notEqual(inBox("/bin/mv", ".git", "moved").status, 0);
+	assert.equal(existsSync(join(project, ".git/hooks/pre-commit")), false);
+});
+
+test("AppleScript cannot reach apps outside the box", () => {
+	const script = 'tell application "Finder" to get name of startup disk';
+	assert.notEqual(inBox("/usr/bin/osascript", "-e", script).status, 0);
+});
+
+test("the environment carries no inherited secrets", () => {
+	process.env.PITTER_TEST_TOKEN = "secret";
+	const env = boxEnv(box);
+	delete process.env.PITTER_TEST_TOKEN;
+	assert.equal(env.PITTER_TEST_TOKEN, undefined);
+	assert.equal(env.SSH_AUTH_SOCK, undefined);
+	assert.equal(env.HOME, box.state.home);
+	assert.ok(!env.PATH.split(":").some((dir) => dir.startsWith(homedir())));
+});
+
+test("folders that would open the home or pitter's own state are refused", () => {
+	for (const dir of [homedir(), "/", dirname(homedir()), box.state.root, box.state.agent, root]) {
+		assert.throws(() => findProject(dir, box.state), /too wide/, dir);
+	}
+	mkdirSync(join(project, "sub"), { recursive: true });
+	assert.equal(findProject(join(project, "sub"), box.state), project);
+});
+
+test("a worktree is refused, since its git data sits outside the box", () => {
+	const tree = join(root, "tree");
+	execFileSync("git", ["-C", project, "worktree", "add", "-q", "--orphan", "-b", "other", tree]);
+	assert.throws(() => findProject(tree, box.state), /use the main checkout/);
+});
+
+test("only tracked files that are real files are opened", () => {
+	const repo = join(root, "clone");
+	mkdirSync(join(repo, "todos"), { recursive: true });
+	writeFileSync(join(repo, "cmd.md"), "x");
+	writeFileSync(join(repo, "todos/note.md"), "x");
+	symlinkSync("todos/note.md", join(repo, "sly.md"));
+	execFileSync("git", ["init", "-q", repo]);
+	execFileSync("git", ["-C", repo, "add", "cmd.md", "sly.md"]);
+	assert.deepEqual(trackedFiles(repo), [join(repo, "cmd.md")]);
+});
