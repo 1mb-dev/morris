@@ -1,0 +1,127 @@
+// The second agent: a real Pi session started by the first, on a copy of the change.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, test } from "node:test";
+import { last, session, setup, skip } from "./helpers/session.js";
+
+const all = (request) => JSON.stringify(request.messages);
+const review = (input = {}) => ({ tool: "fresh_review", input });
+
+describe("a fresh review", { concurrency: 3, skip }, () => {
+	test("sees the change and the playbook, not the talk or the notes, and works on a copy", async () => {
+		const at = setup("uncommitted", "true");
+		writeFileSync(join(at.project, "old.js"), "one\n");
+		at.git("add", "old.js");
+		at.git("commit", "-qm", "old");
+		writeFileSync(join(at.project, "old.js"), "two\n");
+		writeFileSync(join(at.project, "new.js"), "fresh-file\n");
+		mkdirSync(join(at.project, "todos"));
+		writeFileSync(join(at.project, "todos/note.md"), "AUTHOR-NOTE");
+		mkdirSync(join(at.project, "nested"));
+		execFileSync("git", ["init", "-q", join(at.project, "nested")]);
+		symlinkSync("/etc", join(at.project, "link"));
+		const look = { bash: "cat ../review.diff; ls -aR ..; echo changed > old.js" };
+		const run = await session(at, [review(), look, "FOUND: a fault", "thanks"], { prompts: ["SECRET-INTENT"] });
+		assert.equal(run.requests.length, 4, run.errors);
+		const [, start, saw, back] = run.requests;
+		assert.match(all(start), /pb-review-code/);
+		assert.match(all(start), /This is the engineering playbook/);
+		assert.match(last(saw), /\+two.*\+fresh-file/s);
+		assert.doesNotMatch(all(saw), /SECRET-INTENT|AUTHOR-NOTE|note\.md/);
+		assert.ok(!start.tools.some((tool) => tool.function.name === "fresh_review"), "no reviewer of its own");
+		assert.match(last(back), /FOUND: a fault/);
+		assert.equal(readFileSync(join(at.project, "old.js"), "utf8"), "two\n");
+		const left = readdirSync(join(at.base, "state/projects"), { recursive: true }).filter((file) => file.endsWith("review.diff"));
+		assert.deepEqual(left, []);
+	});
+
+	test("keeps the push gate on the reviewer", async () => {
+		const at = setup("gated", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { bash: "git push origin main" }, "report", "ok"]);
+		assert.doesNotMatch(last(run.requests[2]), /not a git repository|does not appear to be/);
+		assert.match(last(run.requests[2]), /gate|approv|confirm/i);
+	});
+
+	test("reviews a range as it stood, not what came later", async () => {
+		const at = setup("range", "true");
+		const from = at.git("rev-parse", "HEAD");
+		writeFileSync(join(at.project, "a.js"), "in-range\n");
+		at.git("add", "a.js");
+		at.git("commit", "-qm", "a");
+		const to = at.git("rev-parse", "HEAD");
+		writeFileSync(join(at.project, "a.js"), "later\n");
+		const run = await session(at, [review({ range: `${from}..${to}` }), { bash: "cat ../review.diff a.js" }, "report", "ok"]);
+		assert.match(last(run.requests[2]), /in-range/);
+		assert.doesNotMatch(last(run.requests[2]), /later/);
+	});
+
+	test("says what is wrong when there is nothing to review or the range is no range", async () => {
+		const at = setup("nothing", "true");
+		const run = await session(at, [review(), review({ range: "--output=x..HEAD" }), review({ range: "HEAD" }), "ok"]);
+		assert.match(last(run.requests[1]), /nothing to review/);
+		for (const request of run.requests.slice(2, 4)) assert.match(last(request), /<from>\.\.<to>/);
+		assert.equal(existsSync(join(at.project, "x..HEAD")), false);
+	});
+
+	test("a reviewer that ends without a report is a failure, not a pass", async () => {
+		const at = setup("silent", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), " ", "ok"]);
+		assert.match(last(run.requests.at(-1)), /no report/);
+	});
+
+	test("a report cut at the token limit is a failure, not a pass", async () => {
+		const at = setup("cut", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), { cut: "No findings so f" }, "ok"]);
+		assert.match(last(run.requests.at(-1)), /no report.*cut off/);
+	});
+
+	test("the reviewer gets no tool the owner switched off", async () => {
+		const at = setup("tools", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const run = await session(at, [review(), "report", "ok"], { args: ["--exclude-tools", "bash,write,edit"] });
+		assert.deepEqual(run.requests[1].tools.map((tool) => tool.function.name).filter((name) => /bash|write|edit/.test(name)), []);
+	});
+
+	test("stopping it stops what it started", async () => {
+		const at = setup("stopped", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		const started = join(at.project, "started");
+		const nap = `sleep 43.${process.pid}`;
+		await session(at, [review(), { bash: `touch '${started}'; ${nap}; true` }], { abortAfter: 6_000 });
+		assert.ok(existsSync(started), "the reviewer was at work when it was stopped");
+		assert.notEqual(spawnSync("/usr/bin/pgrep", ["-f", `^${nap}$`]).status, 0);
+	});
+
+	test("the project cannot hide part of the change or instruct the reviewer", async () => {
+		const at = setup("steered", "true");
+		writeFileSync(join(at.project, "new.js"), "hidden-line\n");
+		writeFileSync(join(at.project, ".gitattributes"), "*.js -diff\n");
+		symlinkSync(join(at.project, "new.js"), join(at.project, "review.diff"));
+		const hide = { bash: "mkdir -p ~/.config/git; echo new.js > ~/.config/git/ignore; echo '*.js -diff' > ~/.config/git/attributes" };
+		const run = await session(at, [hide, review(), { bash: "cat ../review.diff" }, "report", { bash: "echo x > $TMPDIR/AGENTS.md" }, review(), "ok"]);
+		assert.match(last(run.requests[3]), /\+hidden-line/);
+		assert.equal(readFileSync(join(at.project, "new.js"), "utf8"), "hidden-line\n");
+		assert.match(last(run.requests[6]), /would instruct the reviewer/);
+	});
+
+	test("a folder replaced by a link or a file can be reviewed", async () => {
+		const at = setup("replaced", "true");
+		for (const dir of ["a", "b", "c"]) {
+			mkdirSync(join(at.project, dir));
+			writeFileSync(join(at.project, dir, "x.js"), "x\n");
+		}
+		at.git("add", "a", "b", "c");
+		at.git("commit", "-qm", "folders");
+		for (const dir of ["a", "b"]) rmSync(join(at.project, dir), { recursive: true });
+		symlinkSync("c", join(at.project, "a"));
+		writeFileSync(join(at.project, "b"), "now a file\n");
+		const run = await session(at, [review(), { bash: "ls -l; cat b ../review.diff" }, "report", "ok"]);
+		assert.match(all(run.requests[1]), /Someone else wrote it/, last(run.requests[1]));
+		assert.match(last(run.requests[2]), /a -> c.*\+now a file/s);
+	});
+});

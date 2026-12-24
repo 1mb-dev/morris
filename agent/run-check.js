@@ -2,18 +2,28 @@ import { spawn } from "node:child_process";
 
 const KEEP = 1_000; // characters of each stream, so a noisy one cannot push out the other
 
-// Runs a shell command in a session of its own: stopping it stops everything it started, and
-// it has no terminal to write over. Resolves with `ended`: "passed", "failed", "timeout" or "stopped".
-export function runCheck(command, { cwd, timeoutMs }) {
-	const child = spawn("bash", ["-c", command], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+export const runCheck = (command, options) => runGroup("bash", ["-c", command], options);
+
+// Runs a program in a session of its own: stopping it stops everything it started, and it has
+// no terminal to write over. Resolves with `ended`: "passed", "failed", "timeout" or "stopped".
+// `graceMs` is for a program whose children sit in groups of their own, as Pi's do: it is asked
+// to end, so that it can stop them, and killed only after that time.
+export function runGroup(file, args, { cwd, timeoutMs, graceMs = 0, onOutput = () => {} }) {
+	const child = spawn(file, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	let reason;
-	const stop = (why = "stopped") => {
-		reason ??= why;
+	const signal = (name) => {
 		try {
-			process.kill(-child.pid, "SIGKILL");
+			process.kill(-child.pid, name);
 		} catch (error) {
 			if (error.code !== "ESRCH") throw error;
 		}
+	};
+	let killer;
+	const stop = (why = "stopped") => {
+		reason ??= why;
+		if (!graceMs) return signal("SIGKILL");
+		signal("SIGTERM");
+		killer ??= setTimeout(() => signal("SIGKILL"), graceMs);
 	};
 	const onExit = () => stop();
 	process.on("exit", onExit);
@@ -22,17 +32,22 @@ export function runCheck(command, { cwd, timeoutMs }) {
 	for (const name of Object.keys(tails)) {
 		child[name].setEncoding("utf8").on("data", (text) => (tails[name] = (tails[name] + text).slice(-KEEP)));
 	}
+	child.stdout.on("data", onOutput);
 	const done = new Promise((resolve, reject) => {
 		child.on("error", reject);
-		// "exit" and not "close": a background process that keeps the pipes open must not hold the agent.
-		child.on("exit", (code) => setTimeout(() => {
+		const finish = (code) => {
 			clearTimeout(timer);
+			clearTimeout(killer);
+			if (reason) signal("SIGKILL"); // what is left of the group after its leader ended
 			process.off("exit", onExit);
 			child.stdout.destroy();
 			child.stderr.destroy();
 			const ended = reason ?? (code === 0 ? "passed" : "failed");
 			resolve({ ended, code, output: [tails.stdout, tails.stderr].map((text) => text.trim()).filter(Boolean).join("\n") });
-		}, 50));
+		};
+		child.on("close", finish);
+		// A background process that keeps the pipes open must not hold the agent.
+		child.on("exit", (code) => setTimeout(finish, 500, code));
 	});
 	return { done, stop };
 }

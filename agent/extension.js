@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { hasRecord, opened, unopenedFinders } from "./forge.js";
+import { addFreshReview } from "./fresh-review.js";
 import { runCheck } from "./run-check.js";
 
 const CHECK_TIMEOUT_MS = 300_000;
@@ -14,6 +15,8 @@ const TREE = "pitter-tree";
 const RECORD = "pitter-record";
 
 export default function (pi) {
+	addFreshReview(pi, () => root);
+
 	let root; // the git top level, or the folder itself outside git
 	let settled; // the state of the tree the last time there was nothing left to say about it
 	let touched = false; // outside git, whether a tool ran since then

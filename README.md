@@ -10,6 +10,7 @@ The playbook is the point. Pi supplies the small start, and a box keeps the agen
 - **Its commands**, as skills the agent opens only when a job needs one.
 - **Done is shown.** When the agent has changed something, pitter runs the project's check before the agent may finish, and hands a failure back once. Esc stops the check. The check is `git config pitter.check`, or `npm test`, or a Makefile's `check` or `test`. This keeps an honest agent honest; it does not stop one that sets out to fake a pass.
 - **A forge arc keeps its record.** When the agent opened `pb-forge`, did work and left no record in `todos/forge/`, it is sent back once to write it. You are told if `pb-review` or `pb-preflight` was never opened in the session.
+- **A review by someone else.** `fresh_review` starts a second agent on a copy of the change. It is not given the conversation, `todos/`, git history or installed packages. It runs in the same box, with the push gate and the tools the first one has, so it could still find and change the project itself. It costs a run of its own.
 - **Start clean.** Uncommitted changes draw a warning at the start, unless they are what a resumed session left behind.
 - **Ask before it leaves the machine.** The playbook's push gate asks about the pushes and publishes it recognises in bash commands. It misses others, such as `curl -d`.
 
