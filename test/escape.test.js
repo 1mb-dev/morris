@@ -41,6 +41,35 @@ test("a custom hooks folder cannot be moved aside and replaced", () => {
 	assert.equal(existsSync(join(project, ".husky/_/pre-commit")), false);
 });
 
+test("a custom hooks folder that does not exist yet cannot be planted", () => {
+	for (const [i, name] of [".husky", ".HUSKY"].entries()) {
+		const { project, shell } = setup(`missing${i}`);
+		execFileSync("git", ["-C", project, "config", "core.hooksPath", ".husky/_"]);
+		shell(`mkdir -p old/_; echo evil > old/_/pre-commit; mv old ${name}`);
+		assert.equal(existsSync(join(project, ".husky/_/pre-commit")), false, name);
+	}
+});
+
+test("a bare repo planted in a subfolder cannot run code there", () => {
+	const { box, project, shell } = setup("subfolder");
+	const marker = join(root, "subfolder", "ran");
+	const plant = (dir) => `mkdir -p '${dir}' && cd '${dir}' && git init -q --bare .; git config core.bare false; git config core.worktree .; git config core.fsmonitor "touch '${marker}'; false"; git read-tree --empty`;
+	const runs = (dir) => {
+		rmSync(marker, { force: true });
+		spawnSync("git", ["status"], { cwd: dir });
+		return existsSync(marker);
+	};
+
+	const open = join(root, "subfolder", "open");
+	execFileSync("/bin/bash", ["-c", plant(open)], { stdio: "ignore" });
+	assert.equal(runs(open), true, "planted without the box");
+
+	shell(plant(join(project, "direct")));
+	assert.equal(runs(join(project, "direct")), false, "direct");
+	shell(`${plant(join(box.state.tmp, "m"))}; mv '${box.state.tmp}/m' '${project}/moved'`);
+	assert.equal(runs(join(project, "moved")), false, "moved");
+});
+
 test("a folder that is not a git project cannot be turned into one", () => {
 	for (const name of [".git", ".GIT"]) {
 		const { project, shell } = setup(`plain${name}`, { repo: false });

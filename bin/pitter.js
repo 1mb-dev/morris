@@ -14,7 +14,7 @@ async function main([command]) {
 	const state = stateDirs();
 	const playbook = findPlaybook();
 	const pi = findPi();
-	const box = { state, project: findProject(process.cwd(), state, [playbook.root, pi.root]), pi, readFiles: playbook.readFiles };
+	const box = { state, project: findProject(process.cwd(), state, [...playbook.trusted, pi.root]), pi, readFiles: playbook.readFiles };
 	writeSettings(state, playbook);
 	const problems = (await Promise.all([checkBox(box), checkPlaybook(box, playbook)])).flat();
 	for (const problem of problems) console.error(`FAIL ${problem}`);

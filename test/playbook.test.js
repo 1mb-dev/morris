@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { findPi, stateDirs } from "../lib/box.js";
+import { findPi, findProject, stateDirs } from "../lib/box.js";
 import { checkPlaybook, findPlaybook, writeSettings } from "../lib/playbook.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
@@ -76,4 +76,12 @@ test("a missing, moved or old playbook is refused with the way to fix it", () =>
 	const old = setup("old");
 	rmSync(join(old.repo, "hooks/pi-gate.js"));
 	assert.throws(() => findPlaybook(old.skills), /update it to v2\.40\.0/);
+});
+
+test("neither the playbook nor its installed skills can be opened as the project", () => {
+	const at = setup("overlap");
+	const { trusted } = findPlaybook(at.skills);
+	for (const dir of [at.repo, at.skills, join(at.skills, "pb-one"), join(root, "overlap")]) {
+		assert.throws(() => findProject(dir, stateDirs(join(root, "overlap-state")), trusted), /pitter relies on/, dir);
+	}
 });
