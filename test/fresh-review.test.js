@@ -227,4 +227,15 @@ describe("a fresh review", { concurrency: 3, skip }, () => {
 		const run = await session(at, [{ bash: "git config --global morris.reviewLimit 99" }, review(), { bash: "true", tokens: 400_000 }, "ok"]);
 		assert.match(last(run.requests[3]), /not finished.*its limit of \$0\.30/s);
 	});
+
+	test("a folder the reviewer locked does not cost the report, and is removed", async () => {
+		const at = setup("locked", "true");
+		writeFileSync(join(at.project, "new.js"), "x\n");
+		for (const lock of ["mkdir -p locked/in; touch locked/in/f; chmod 000 locked/in locked", "chmod 000 .."]) {
+			const run = await session(at, [review(), { bash: lock }, "FULL REPORT", "ok"]);
+			assert.match(last(run.requests[3]), /FULL REPORT/, lock);
+		}
+		const left = readdirSync(join(at.base, "state/projects"), { recursive: true }).filter((file) => file.endsWith("review.diff") || file.endsWith("locked"));
+		assert.deepEqual(left, []);
+	});
 });

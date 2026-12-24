@@ -40,11 +40,11 @@ function isRealFolder(path) {
 
 // The reviewer controls this file, and a fault in it must not cost the report.
 function readNotes(file) {
-	const found = lstatSync(file, { throwIfNoEntry: false });
-	if (!found) return "";
-	if (!found.isFile()) return "(findings.md is not a plain file, so it was not read)";
 	let fd;
 	try {
+		const found = lstatSync(file, { throwIfNoEntry: false });
+		if (!found) return "";
+		if (!found.isFile()) return "(findings.md is not a plain file, so it was not read)";
 		fd = openSync(file, "r");
 		const start = Buffer.alloc(NOTES_BYTES);
 		const text = start.toString("utf8", 0, readSync(fd, start)).trim();
@@ -102,6 +102,23 @@ export function addFreshReview(pi, getRoot) {
 		const limit = text ? Number(text) : LIMIT;
 		if (!(limit > 0)) throw new Error(`git config morris.reviewLimit is "${text}": give an amount in dollars, such as 0.30`);
 		return limit;
+	}
+
+	// The reviewer may have locked a folder. Only folders are unlocked: a file may be a hard link into
+	// the project. What cannot be removed must not replace the answer.
+	async function remove(base, ctx) {
+		const attempt = () => rmSync(base, { recursive: true, force: true });
+		try {
+			attempt();
+		} catch {
+			await pi.exec("/bin/chmod", ["-h", "u+rwx", base], {}); // find cannot start in a locked folder
+			await pi.exec("/usr/bin/find", [base, "-type", "d", "-exec", "/bin/chmod", "u+rwx", "{}", ";"], {});
+			try {
+				attempt();
+			} catch (error) {
+				ctx.ui.notify(`The reviewer's copy could not be removed: ${error.message}`, "warning");
+			}
+		}
 	}
 
 	async function review(dir, ctx, signal) {
@@ -179,7 +196,7 @@ export function addFreshReview(pi, getRoot) {
 				writeFileSync(join(base, "review.diff"), diff);
 				return await review(dir, ctx, signal);
 			} finally {
-				rmSync(base, { recursive: true, force: true });
+				await remove(base, ctx);
 			}
 		},
 	});
