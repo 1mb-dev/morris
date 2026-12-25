@@ -54,10 +54,16 @@ export function setup(name, check, { repo = true } = {}) {
 
 // `queued` is a message sent while the check after the reply `queued.after` still runs.
 // `abortWhen` is a file: Escape is pressed once it exists.
+// `gate` is what a stand-in for the push gate answers to every tool call.
 // `id` saves the session, so a later call with the same id resumes it.
 // Runs a session, sending each prompt once the one before has settled. `confirm` answers the push gate's question; without it there is no one to ask.
-export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project, id, args: extra = [], abortWhen } = {}) {
+export async function session(at, replies, { confirm, prompts = ["go"], queued, cwd = at.project, id, args: extra = [], abortWhen, gate } = {}) {
 	const playbook = findPlaybook();
+	if (gate) {
+		playbook.gate = join(at.base, "pi-gate.js");
+		writeFileSync(playbook.gate, `export default (pi) => pi.on("tool_call", () => ({ block: true, reason: ${JSON.stringify(gate)} }));`);
+		playbook.readFiles = [...playbook.readFiles, playbook.gate];
+	}
 	const stub = await model(replies);
 	const state = stateDirs(join(at.base, "state"));
 	// The model is swapped with the owner's settings file alone; models.json only describes the stand-in.

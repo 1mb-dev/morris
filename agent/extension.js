@@ -204,8 +204,8 @@ export default function (pi) {
 		const reason = event.result?.content?.[0]?.text ?? "";
 		if (!reason.startsWith("external-action-gate")) return;
 		blocked = true;
-		// The gate's own faults have no colon after its name.
-		say(ctx, reason.startsWith("external-action-gate:") ? "blocked: a command was stopped by the push gate" : "blocked: the push gate failed, so a command was not run");
+		const asked = reason.startsWith("external-action-gate:") && !reason.includes("command not inspected");
+		say(ctx, asked ? "blocked: a command was stopped by the push gate" : "blocked: the push gate failed, so a command was not run");
 	});
 
 	// Returns what to tell the agent, or sets the verdict.
