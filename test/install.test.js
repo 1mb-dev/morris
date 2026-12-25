@@ -1,0 +1,99 @@
+// install.sh in a made-up home, from a local clone, with a stand-in for npm.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+const ROOT = join(import.meta.dirname, "..");
+const SCRIPT = join(ROOT, "install.sh");
+const skip = process.platform !== "darwin" && "macOS only";
+
+function setup(npm = `[ "$1" = ci ] && ln -s '${ROOT}/node_modules' node_modules`) {
+	const base = realpathSync(mkdtempSync(join(tmpdir(), "install-")));
+	const home = join(base, "home");
+	const bin = join(base, "bin");
+	const repo = join(base, "repo");
+	for (const dir of [home, bin]) mkdirSync(dir);
+	writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "$@" >> '${base}/npm.log'\n${npm}\n`, { mode: 0o755 });
+	symlinkSync(process.execPath, join(bin, "node"));
+	const git = (...args) => assert.equal(spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).status, 0, args.join(" "));
+	spawnSync("git", ["init", "-q", repo]);
+	for (const name of ["bin", "lib", "agent"]) spawnSync("cp", ["-R", join(ROOT, name), repo]);
+	const release = (version) => {
+		writeFileSync(join(repo, "package.json"), readFileSync(join(ROOT, "package.json"), "utf8").replace(/"version": ".*"/, `"version": "${version}"`));
+		git("add", "bin", "lib", "agent", "package.json");
+		git("commit", "-qm", version);
+	};
+	release("0.0.1");
+	const install = (env = {}, input = readFileSync(SCRIPT)) => spawnSync("/bin/sh", { input, encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, MORRIS_REPO: `file://${repo}`, ...env } });
+	const version = () => spawnSync(join(home, ".local/bin/morris"), ["--version"], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } }).stdout;
+	return { base, home, bin, git, release, install, version, share: join(home, ".local/share"), npmLog: () => readFileSync(join(base, "npm.log"), "utf8") };
+}
+
+test("a first install works, a second brings the newest release, and no temp folder stays", { skip }, () => {
+	const at = setup();
+	const first = at.install();
+	assert.equal(first.status, 0, first.stderr);
+	assert.match(first.stdout, /^installed: morris 0\.0\.1, Pi \S+$/m);
+	assert.match(first.stdout, /is not on your PATH/);
+	assert.match(at.version(), /^morris 0\.0\.1,/);
+	assert.match(at.npmLog(), /^ci .*--ignore-scripts/);
+
+	at.release("0.9.0");
+	at.git("tag", "v0.9.0");
+	at.release("0.10.0");
+	at.git("tag", "v0.10.0");
+	at.release("0.11.0-rc.1");
+	at.git("tag", "v0.11.0-rc.1");
+	const second = at.install({ PATH: `${at.bin}:/usr/bin:/bin:${at.home}/.local/bin` });
+	assert.match(second.stdout, /^installed: morris 0\.10\.0, Pi \S+, release v0\.10\.0$/m, second.stderr);
+	assert.doesNotMatch(second.stdout, /PATH/);
+	assert.match(at.version(), /^morris 0\.10\.0,/);
+	assert.deepEqual(readdirSync(at.share), ["morris"]);
+});
+
+test("an install that fails leaves the morris that was there", { skip }, () => {
+	const at = setup();
+	at.install();
+	at.release("0.0.2");
+	writeFileSync(join(at.bin, "npm"), "#!/bin/sh\nexit 1\n");
+	assert.notEqual(at.install().status, 0);
+	writeFileSync(join(at.bin, "npm"), "#!/bin/sh\nexit 0\n"); // no Pi
+	const { status, stderr } = at.install();
+	assert.equal(status, 1);
+	assert.match(stderr, /the new copy does not run/);
+	assert.match(at.version(), /^morris 0\.0\.1,/);
+	assert.deepEqual(readdirSync(at.share), ["morris"]);
+});
+
+test("what is not this morris is left alone", { skip }, () => {
+	for (const path of [".local/bin/morris", ".local/share/morris"]) {
+		const at = setup();
+		mkdirSync(dirname(join(at.home, path)), { recursive: true });
+		writeFileSync(join(at.home, path), "mine");
+		const { status, stderr } = at.install();
+		assert.equal(status, 1);
+		assert.match(stderr, /is there already and is not .*morris: move it away first$/m);
+		assert.equal(readFileSync(join(at.home, path), "utf8"), "mine");
+	}
+});
+
+test("a script that arrives in part does nothing, wherever it breaks off", { skip }, () => {
+	const at = setup();
+	const whole = readFileSync(SCRIPT, "utf8");
+	for (let end = 0; end < whole.trimEnd().lastIndexOf("\n"); end += 97) at.install({}, whole.slice(0, end));
+	assert.deepEqual(readdirSync(at.home), []);
+});
+
+test("a missing or old Node is told with the command for it", { skip }, () => {
+	const at = setup();
+	writeFileSync(join(at.base, "old"), "#!/bin/sh\n[ \"$1\" = --version ] && echo v20.1.0\nexit 1\n");
+	chmodSync(join(at.base, "old"), 0o755);
+	mkdirSync(join(at.base, "bin2"));
+	symlinkSync(join(at.base, "old"), join(at.base, "bin2/node"));
+	assert.match(at.install({ PATH: `${at.base}/bin2:${at.bin}:/usr/bin:/bin` }).stderr, /^morris: Node v20\.1\.0 is too old, .*: brew install node$/m);
+	assert.match(at.install({ PATH: "/usr/bin:/bin" }).stderr, /^morris: node is missing\. Install it: brew install node$/m);
+	assert.equal(existsSync(at.share), false);
+});
