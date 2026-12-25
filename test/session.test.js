@@ -110,27 +110,23 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		assert.equal(spawnSync("/bin/dash", ["-c", `${pipefail("a | tail")}echo works`], { encoding: "utf8" }).stdout, "works\n");
 	});
 
-	test("the rule for pipes goes by what reads the pipe, not by words elsewhere", () => {
-		const stops = [
-			"a | head -1", 'x="$(a | head -1)"', "a | /usr/bin/head -1", "a |\nhead -1", "a | \\\n  head -1", "a | # why\n head -1", "a | tail | head -1", "a | { echo b; head -1; }",
-			"a | grep -q b", "a | grep -im1 b", "a | grep -l b", "a | LC_ALL=C grep -q b", "a | command grep -q b", "a | A='b c' grep -q d", "a | 2>/dev/null head -1", "a | (cd b; head -1)", "a | rg --quiet b", "a | grep -E 'b|c' -q", 'a | grep "b|c" -q', "a | grep b \\\n -q",
-			'x="$(a | tail -1)"; b | grep -q "y"', "a | if grep -q b; then c; fi",
-			"a | sed 5q", "a | sed '1d;5q'", "a | sed -n '/b/{p;q;}'", "a | sed '$!q'", "a | sed '/b/q'", "a | sed '/b/Iq'", "a | awk '{print; exit}'", "a | awk '\n{print}\nexit\n'",
-			"yes | ./install && b", "yes '' | ./install && b", "cd b && yes 'c d' | ./install", "a | while IFS= read -r b; do echo $b; break; done", "a | while read b; do c || exit 1; done", "npm test",
+	test("a failure stops a command only where every pipe goes straight into tail, tee or cat", () => {
+		const on = [
+			"npm test 2>&1 | tail -5", "npm test|tail", "npm test |& tail", "npm test |\n  tail -5", "npx --yes jest | tail -5", "npm test | tee log | tail -5 && b", "npm test | cat", "(npm test | tail)", 'x="$(npm test | tail -1)"; b',
+			"grep -q a b && npm test | tail", "a || head b; npm test | tail; c", "build || { echo failed; head -50 log; exit 1; }; npm test | tail", "git commit -m 'fix head' && npm test | tail",
 		];
-		for (const text of stops) assert.equal(pipefail(text), "", text);
-		const reads = [
-			"npm test 2>&1 | tail -5", "npm test|tail", "npm test | grep -E '^ℹ' && echo ok", "npx --yes jest | tail -5", "npm test | grep -E 'fail|yes |read' && echo ok",
-			"npm test | while read b; do echo $b; done; exit 1", 'npm test | while read b; do echo "exit $b"; done', "npm test | { read b; sort; }",
-			"sed -n 1,2p query.js && npm test | tail", "npm test | sed 's/q/query/' && echo ok", "grep -q a b && npm test | tail", "npm test | awk '/exit/'",
-			"git commit -m 'fix head' && npm test | tail", "a || head b; npm test | tail", "cat > a.md <<'E'\n| ok | yes | no |\nE\nnpm test | tail",
+		for (const text of on) assert.notEqual(pipefail(text), "", text);
+		// The first line would break if a closed pipe counted as a failure. The rest is the price.
+		const off = [
+			"a | head -1", 'x="$(a | head -1)"', "a | grep -q b", "a | sed 5q", "a | awk '{print; exit}'", "yes | ./install", "a | while read b; do break; done", "a | { read b; echo $b; }", "a | { cat > b; head b; }", "a | \\\n head -1", "a | tail | head -1", "a | tail -1; b | grep -q c",
+			"npm test", "a || b", "a | tailspin", "a | tail-x", "npm test | grep fail", "npm test | grep -v ok | tail", "npm test | tail && git log | head -5", "grep 'a|b' c | tail",
 		];
-		for (const text of reads) assert.notEqual(pipefail(text), "", text);
+		for (const text of off) assert.equal(pipefail(text), "", text);
 	});
 
 	test("the rule for pipes does not hang on odd input", () => {
 		const began = performance.now();
-		for (const piece of ["|a=", "\\\\|a", "a | while x ", "|while "]) pipefail(piece.repeat(100_000 / piece.length));
-		assert.ok(performance.now() - began < 5000);
+		for (const piece of ["|a=", "\\\\|a", "a | while x ", "|while ", "|", "| tail ", "|tail\n", "|\n", " "]) pipefail(`a |${piece.repeat(100_000 / piece.length)}`);
+		assert.ok(performance.now() - began < 1000);
 	});
 });
