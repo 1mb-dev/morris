@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { basename, join } from "node:path";
 import { findCheck } from "../agent/find-check.js";
-import { boxed, boxEnv, findPi, findProject, git, profile, stateDirs } from "../lib/box.js";
+import { boxed, boxEnv, findPi, findProject, git, npmWorks, profile, stateDirs } from "../lib/box.js";
 import { BUDGET, capture, measure } from "../lib/budget.js";
 import { checkBox } from "../lib/check.js";
 import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
-import { writeSetup } from "../lib/setup.js";
+import { ownSettings, writeSetup } from "../lib/setup.js";
 
 const USAGE = `Usage: morris                  check the box and the playbook, then talk
        morris -c               go on with the last session here
@@ -81,6 +81,11 @@ function feed(input) {
 const talks = (args) => process.stdin.isTTY && process.stdout.isTTY && !["--print", "-p", "--mode", "--version", "-v", "--help", "-h"].some((flag) => args.includes(flag));
 const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${process.argv[1]}`);
 
+const signedIn = (box, provider) => {
+	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, "auth", "check", "--provider", provider]);
+	return spawnSync(program, all, { cwd: box.project, env: boxEnv(box), stdio: "ignore", timeout: 30_000 }).status === 0;
+};
+
 async function budget(box, playbook) {
 	const { parts, total } = measure(await capture(box, playbook), readFileSync(join(box.state.agent, "AGENTS.md"), "utf8"));
 	for (const [name, size] of Object.entries(parts)) console.log(`${String(size).padStart(6)}  ${name}`);
@@ -96,20 +101,44 @@ async function main(args) {
 		console.log(USAGE);
 		return 0;
 	}
+	if (["--version", "-v"].includes(args[0])) {
+		console.log(`morris ${JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version}, Pi ${findPi().version}`);
+		return 0;
+	}
 	refuse(args);
 	const state = stateDirs();
-	const playbook = findPlaybook();
-	const pi = findPi();
-	const project = findProject(process.cwd(), state, [...playbook.trusted, pi.modules]);
-	const box = { state: stateDirs(state.root, project), project, pi, readFiles: playbook.readFiles };
+	// All that is missing is told at once, so that a first start is not a string of refusals.
+	const missing = [];
+	const attempt = (find) => {
+		try {
+			return find();
+		} catch (error) {
+			missing.push(error.message);
+		}
+	};
+	const pi = attempt(() => findPi());
+	const playbook = attempt(() => findPlaybook());
+	const project = attempt(() => findProject(process.cwd(), state, [...(playbook?.trusted ?? []), ...(pi ? [pi.modules] : [])]));
+	const box = { state: stateDirs(state.root, project), project, pi, readFiles: playbook?.readFiles };
+	const provider = ownSettings(state).defaultProvider;
+	const signIn = () => (signedIn(box, provider) ? "" : `not signed in to ${provider}. You need an API key of your own: ${command()} auth login ${provider} --api-key`);
+	if (missing.length) {
+		if (pi && project) missing.push(signIn());
+		for (const problem of missing.filter(Boolean)) console.error(`morris: ${problem}`);
+		return 1;
+	}
 	writeSetup(state, playbook);
 	if (args[0] === "budget") return budget(box, playbook);
+	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
+	if (found?.command === "npm test" && !npmWorks(box)) {
+		throw new Error(`the project's check is \`npm test\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);
+	}
 	if (!(await check(box, playbook))) return 1;
 	if (args[0] !== "check") return start(box, args);
 	console.log(`box held: Pi ${pi.version}, project ${box.project}`);
 	console.log(`playbook loaded: ${playbook.skills.length} skills, push gate on, from ${playbook.root}`);
-	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
 	console.log(found ? `check: \`${found.command}\`` : "check: none found, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
+	console.log(signIn() || `signed in to ${provider}`);
 	return 0;
 }
 

@@ -1,8 +1,8 @@
 // What the launcher says and refuses, run as the owner would.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, copyFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { findPi, stateDirs } from "../lib/box.js";
 import { findPlaybook } from "../lib/playbook.js";
@@ -11,7 +11,8 @@ import { model, session, setup, skip } from "./helpers/session.js";
 
 const MORRIS = join(import.meta.dirname, "../bin/morris.js");
 const PROBE = join(import.meta.dirname, "../lib/playbook-probe.js");
-const morris = (at, ...args) => spawnSync(process.execPath, [MORRIS, ...args], { cwd: at.project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(at.base, "state") } });
+const run = (at, args, env = {}, node = process.execPath) => spawnSync(node, [MORRIS, ...args], { cwd: at.project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(at.base, "state"), ...env } });
+const morris = (at, ...args) => run(at, args);
 
 // morris itself, on a scripted stand-in for the model.
 async function scripted(at, replies) {
@@ -29,8 +30,7 @@ test("flags that undo what was just checked are refused, and only as flags", () 
 		assert.deepEqual([status, stdout], [1, ""], flag);
 		assert.match(stderr, new RegExp(`^morris: ${flag} .*: leave it out\n$`));
 	}
-	const version = morris(at, "--version", "--", "-ne");
-	assert.equal(version.status, 0, version.stderr);
+	assert.equal(morris(at, "--version", "--", "-ne").status, 0);
 });
 
 test("help is not a job for the model", () => {
@@ -43,6 +43,21 @@ test("help is not a job for the model", () => {
 	}
 });
 
+test("the version is morris's own, beside Pi's", () => {
+	assert.match(morris(setup("version"), "--version").stdout, /^morris \d+\.\d+\.\d+, Pi 1\.11\.0\n$/);
+});
+
+test("everything that is missing is told at once, with a command for each", () => {
+	const at = setup("missing");
+	const { status, stderr } = run(at, [], { HOME: at.base, PATH: `node_modules/.bin:${process.env.PATH}` });
+	assert.equal(status, 1);
+	assert.match(stderr, /^morris: the playbook is not installed\. Install it: git clone \S+ ~\/playbook && ~\/playbook\/scripts\/install\.sh --target agents$/m);
+	assert.match(stderr, /^morris: your PATH has "node_modules\/\.bin"/m);
+	const second = run(at, [], { HOME: at.base });
+	assert.equal(second.stderr.split("\n").filter(Boolean).length, 2, second.stderr);
+	assert.match(second.stderr, /^morris: not signed in to deepseek\. .*: node \S+ auth login deepseek --api-key$/m);
+});
+
 describe("a start", { concurrency: 3, skip }, () => {
 	for (const [name, check, line] of [["names", "make lint", "check: `make lint`"], ["none", "", "check: none found"]]) {
 		test(`check says which check will run: ${name}`, () => {
@@ -51,6 +66,30 @@ describe("a start", { concurrency: 3, skip }, () => {
 			assert.ok(stdout.split("\n").some((text) => text.startsWith(line)), stdout);
 		});
 	}
+
+	test("check says whether the model can be used", async () => {
+		const at = setup("signed-in", "true");
+		assert.match(morris(at, "check").stdout, /^not signed in to deepseek\./m);
+		const { stub } = await scripted(at, []);
+		stub.close();
+		assert.match(morris(at, "check").stdout, /^signed in to stub$/m);
+	});
+
+	test("an npm that the box cannot read is a refusal where the check needs it", () => {
+		const at = setup("home-node");
+		writeFileSync(join(at.project, "package.json"), '{"scripts":{"test":"true"}}');
+		const bin = join(at.base, "node/bin");
+		mkdirSync(bin, { recursive: true });
+		copyFileSync(process.execPath, join(bin, "node"), constants.COPYFILE_FICLONE);
+		symlinkSync(join(dirname(realpathSync(process.execPath)), "../lib"), join(at.base, "node/lib")); // Homebrew's node loads a library from there
+		writeFileSync(join(bin, "npm"), "#!/bin/sh\n", { mode: 0o755 });
+		const check = () => run(at, ["check"], { PATH: `${bin}:/usr/bin:/bin` }, join(bin, "node"));
+		const { status, stderr } = check();
+		assert.equal(status, 1);
+		assert.match(stderr, /the box cannot read the npm that came with .*: brew install node/);
+		at.git("config", "morris.check", "true");
+		assert.doesNotMatch(check().stderr, /cannot read the npm/);
+	});
 
 	test("a talk opens with the box and the check, and a print job does not", async () => {
 		const at = setup("opens", "true");
