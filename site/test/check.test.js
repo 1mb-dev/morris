@@ -1,0 +1,379 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { commands, judge, parseProblem } from '../public/check.js';
+
+const PLACES = ['github', 'github-bash', 'package'];
+
+function verdict(step, place, command) {
+  return judge(step, place, command).verdict;
+}
+
+function reason(step, place, command) {
+  return judge(step, place, command).reason;
+}
+
+test('the example rows in the spec', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test', place, 'npm test'), 'can');
+    assert.equal(reason('npm test', place, 'npm test'), 'If `npm test` fails, so does the step.');
+  }
+
+  // Bash default shell has -e but no pipefail; shell: bash adds pipefail.
+  // dash has neither. Sources: Bash manual "The Set Builtin" (-e, -o pipefail),
+  // POSIX 2.9.2 Pipelines.
+  assert.equal(verdict('npm test | tee log.txt', 'github', 'npm test'), 'cannot');
+  assert.match(reason('npm test | tee log.txt', 'github', 'npm test'), /pipe passes on `tee log\.txt`'s result/);
+  assert.match(reason('npm test | tee log.txt', 'github', 'npm test'), /shell: bash/);
+
+  assert.equal(verdict('npm test | tee log.txt', 'github-bash', 'npm test'), 'can');
+  assert.equal(reason('npm test | tee log.txt', 'github-bash', 'npm test'), 'Here a pipe fails if any part does.');
+
+  assert.equal(verdict('npm test | tee log.txt', 'package', 'npm test'), 'cannot');
+  assert.match(reason('npm test | tee log.txt', 'package', 'npm test'), /pipe passes on `tee log\.txt`'s result/);
+  assert.match(reason('npm test | tee log.txt', 'package', 'npm test'), /bash -o pipefail -c 'npm test \| tee log\.txt'/);
+
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test || true', place, 'npm test'), 'cannot');
+    assert.equal(reason('npm test || true', place, 'npm test'), '`|| true` turns any failure into a pass. Take it off.');
+  }
+});
+
+test('the changes suggested for "cannot" paste back as "can"', () => {
+  assert.equal(verdict('set -o pipefail; npm test | tee log.txt', 'github', 'npm test'), 'can');
+  assert.equal(verdict("bash -o pipefail -c 'npm test | tee log.txt'", 'package', 'npm test'), 'can');
+  assert.equal(verdict('npm test', 'github', 'npm test'), 'can');
+  assert.equal(verdict('set -e; npm test; echo done', 'package', 'npm test'), 'can');
+  assert.equal(verdict('if npm test; then echo ok; else exit 1; fi', 'github', 'npm test'), 'can');
+});
+
+test('a failing && is exempt from bash -e, but still leaves the status failed', () => {
+  // Bash manual, The Set Builtin: -e ignores failures in &&/|| except the final command.
+  // `npm test && echo ok` alone exits 1 in every place; adding `; echo after` hides it.
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test && echo ok', place, 'npm test'), 'can');
+  }
+  // bash -e does not exit on the exempt && failure, then echo after succeeds.
+  assert.equal(verdict('npm test && echo ok; echo after', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test && echo ok; echo after', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test && true; echo done', 'github', 'npm test'), 'cannot');
+});
+
+test('bash -e stops a multi-line step, dash without -e keeps the last status', () => {
+  // Bash manual -e exits on an unguarded failure; POSIX sh -c returns last command's status.
+  const step = 'npm test\necho done';
+  assert.equal(verdict(step, 'github', 'npm test'), 'can');
+  assert.equal(verdict(step, 'github-bash', 'npm test'), 'can');
+  assert.equal(verdict(step, 'package', 'npm test'), 'cannot');
+  assert.match(reason(step, 'package', 'npm test'), /script ends with `echo done`/);
+});
+
+test('set controls errexit and pipefail for the commands that follow', () => {
+  assert.equal(verdict('set +e; npm test; echo done', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('set -e; npm test; echo done', 'package', 'npm test'), 'can');
+  assert.equal(verdict('set -o pipefail; npm test | tee log.txt', 'github', 'npm test'), 'can');
+  assert.equal(verdict('set +o pipefail; npm test | tee log.txt', 'github-bash', 'npm test'), 'cannot');
+  // dash treats `set -o pipefail` as a special-builtin error and exits non-interactively.
+  assert.equal(verdict('set -o pipefail; npm test | tee log.txt', 'package', 'npm test'), 'can');
+});
+
+test('nested bash and sh -c get their own shell flags', () => {
+  // A child shell does not inherit pipefail from the GitHub runner's shell.
+  assert.equal(verdict("bash -c 'npm test | tee log.txt'", 'github-bash', 'npm test'), 'cannot');
+  assert.equal(verdict("sh -c 'npm test | tee log.txt'", 'github-bash', 'npm test'), 'cannot');
+  assert.equal(verdict("bash -eo pipefail -c 'npm test | tee log.txt'", 'github-bash', 'npm test'), 'can');
+  assert.equal(verdict("bash -c 'npm test | tee log.txt'", 'package', 'npm test'), 'cannot');
+  assert.equal(verdict("bash -o pipefail -c 'npm test | tee log.txt'", 'package', 'npm test'), 'can');
+
+  const outer = "bash -c 'npm test | tee log.txt'";
+  assert.deepEqual(commands(outer), [outer, 'npm test', 'tee log.txt']);
+  // Choosing the outer shell command makes that command fail, not its contents.
+  assert.equal(verdict(outer, 'github', outer), 'can');
+});
+
+test('a hidden condition matters only when it changes the result', () => {
+  // grep(1): 0 if a line matched, 1 if none matched.
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test || grep ok log', place, 'npm test'), 'unknown');
+    assert.match(reason('npm test || grep ok log', place, 'npm test'), /Whether `grep ok log` succeeds/);
+  }
+
+  // If grep fails, && returns 1 and the step is failed; if it succeeds, the check fails.
+  for (const place of PLACES) {
+    assert.equal(verdict('grep ok log && npm test', place, 'npm test'), 'can');
+  }
+
+  // POSIX AND-OR list status: a failed left side of && makes the list fail.
+  for (const place of PLACES) {
+    assert.equal(verdict('[ -f x ] && npm test', place, 'npm test'), 'can');
+    assert.equal(verdict('[ -f x ] || npm test', place, 'npm test'), 'unknown');
+    assert.equal(verdict('if [ -f x ]; then npm test; fi', place, 'npm test'), 'unknown');
+  }
+
+  // In package place there is no -e: echo done masks both branches.
+  assert.equal(verdict('[ -f x ] && npm test; echo done', 'github', 'npm test'), 'unknown');
+  assert.equal(verdict('[ -f x ] && npm test; echo done', 'package', 'npm test'), 'cannot');
+
+  // A hidden search after the check only matters when nothing turns it into
+  // a pipe failure first. bash -e / dash end on grep's status; pipefail does not.
+  assert.equal(verdict('npm test | grep ok log', 'github', 'npm test'), 'unknown');
+  assert.equal(verdict('npm test | grep ok log', 'github-bash', 'npm test'), 'can');
+  assert.equal(verdict('npm test | grep ok log', 'package', 'npm test'), 'unknown');
+  assert.equal(verdict('npm test; grep ok log', 'github', 'npm test'), 'can');
+  assert.equal(verdict('npm test; grep ok log', 'package', 'npm test'), 'unknown');
+});
+
+test('an if catches a failed check, negation inverts it, and & hides it', () => {
+  const ifStep = 'if npm test; then echo ok; else echo fail; fi';
+  for (const place of PLACES) {
+    assert.equal(verdict(ifStep, place, 'npm test'), 'cannot');
+    assert.match(reason(ifStep, place, 'npm test'), /`if` catches the failure/);
+  }
+
+  for (const place of PLACES) {
+    assert.equal(verdict('! npm test', place, 'npm test'), 'cannot');
+    assert.match(reason('! npm test', place, 'npm test'), /`!`/);
+    assert.equal(verdict('npm test &', place, 'npm test'), 'cannot');
+    assert.match(reason('npm test &', place, 'npm test'), /`&`/);
+  }
+});
+
+test('command substitution status reaches an assignment, not a command argument', () => {
+  // POSIX 2.9.1: an assignment's status is the last command substitution's status.
+  // `echo "$(npm test)"` still returns echo's status.
+  assert.equal(verdict('out=$(npm test); echo "$out"', 'github', 'npm test'), 'can');
+  assert.equal(verdict('out=$(npm test); echo "$out"', 'package', 'npm test'), 'cannot');
+  for (const place of PLACES) {
+    assert.equal(verdict('echo "$(npm test)"', place, 'npm test'), 'cannot');
+  }
+  assert.deepEqual(commands('out=$(npm test); echo "$out"'), ['npm test', 'echo "$out"']);
+  assert.deepEqual(commands('echo "$(npm test)"'), ['echo "$(npm test)"', 'npm test']);
+});
+
+test('an always-failing command on the other side still fails', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test || false', place, 'npm test'), 'can');
+  }
+});
+
+test('compound commands and subshells follow bash -e and dash status rules', () => {
+  assert.equal(verdict('(npm test); echo done', 'github', 'npm test'), 'can');
+  assert.equal(verdict('(npm test); echo done', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('{ npm test; }; echo done', 'github', 'npm test'), 'can');
+  assert.equal(verdict('{ npm test; }; echo done', 'package', 'npm test'), 'cannot');
+  for (const place of PLACES) {
+    assert.equal(verdict('for x in a b; do npm test; done', place, 'npm test'), 'can');
+    assert.equal(verdict('for x in; do npm test; done', place, 'npm test'), 'cannot');
+    assert.equal(verdict('case foo in foo) npm test;; esac', place, 'npm test'), 'can');
+  }
+  // Bash case fallthrough: ;& runs the next arm without matching its pattern.
+  assert.equal(verdict('case a in a) echo one ;& b) npm test;; esac', 'github', 'npm test'), 'can');
+});
+
+test('commands: empty, assignments, redirections, and quoting', () => {
+  assert.deepEqual(commands(''), []);
+  assert.deepEqual(commands('FOO=bar'), []);
+  assert.deepEqual(commands('FOO=$(date)'), ['date']);
+  assert.deepEqual(commands('FOO=$(date) npm test'), ['date', 'npm test']);
+  assert.deepEqual(commands("FOO=1 BAR='x y' npm test -- --runInBand > out.log 2>&1"), ['npm test -- --runInBand']);
+  assert.deepEqual(commands('npm test > log.txt 2>&1 | tee out.txt'), ['npm test', 'tee out.txt']);
+  assert.deepEqual(commands("# npm test\nnpm test # trailing"), ['npm test']);
+  assert.deepEqual(commands('cat <<EOF\nnpm test\nEOF\necho done'), ['cat', 'echo done']);
+});
+
+test('commands: order and nesting, with duplicates listed once', () => {
+  assert.deepEqual(
+    commands('echo "$(date)"; bash -c \'npm test | tee log.txt\''),
+    ['echo "$(date)"', 'date', "bash -c 'npm test | tee log.txt'", 'npm test', 'tee log.txt'],
+  );
+  assert.deepEqual(commands('npm test; npm test'), ['npm test']);
+  assert.deepEqual(commands('npm test; npm test'), commands('npm test'));
+  assert.equal(verdict('npm test || true; npm test', 'package', 'npm test'), 'can');
+  assert.equal(verdict('npm test || true; npm test', 'github', 'npm test'), 'can');
+  assert.deepEqual(commands('out=`date`'), ['date']);
+  assert.deepEqual(commands('/bin/bash -c \'npm test\''), ["/bin/bash -c 'npm test'", 'npm test']);
+  assert.deepEqual(commands('bash -eo pipefail -c \'npm test\''), ["bash -eo pipefail -c 'npm test'", 'npm test']);
+});
+
+test('workflow run: and package.json wrappers are read by both functions', () => {
+  assert.deepEqual(commands('run: npm test | tee log.txt'), ['npm test', 'tee log.txt']);
+  assert.equal(verdict('run: npm test | tee log.txt', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('run: npm test | tee log.txt', 'github-bash', 'npm test'), 'can');
+
+  assert.deepEqual(commands('- run: |\n    npm test\n    echo done'), ['npm test', 'echo done']);
+  assert.equal(verdict('- run: |\n    npm test\n    echo done', 'github', 'npm test'), 'can');
+  assert.equal(verdict('- run: |\n    npm test\n    echo done', 'package', 'npm test'), 'cannot');
+
+  assert.deepEqual(commands('run: >\n  npm test\n  | tee log.txt'), ['npm test', 'tee log.txt']);
+
+  const packageLine = '"test": "npm test \\u007c tee log.txt",';
+  assert.deepEqual(commands(packageLine), ['npm test', 'tee log.txt']);
+  assert.equal(verdict(packageLine, 'package', 'npm test'), 'cannot');
+  assert.equal(verdict(packageLine, 'github-bash', 'npm test'), 'can');
+
+  assert.deepEqual(
+    commands('"test": "npm test && echo \\"ok\\""'),
+    ['npm test', 'echo "ok"'],
+  );
+});
+
+test('judge throws when the command is not one commands() returned', () => {
+  assert.throws(() => judge('npm test', 'github', 'npm run lint'), /not in the step/i);
+  assert.throws(() => judge('npm test', 'github', ''), /not in the step/i);
+  assert.throws(() => judge('npm test', 'nope', 'npm test'), /Unknown place/);
+});
+
+test('parseProblem reports the broken part without judging a command', () => {
+  assert.equal(parseProblem(''), null);
+  assert.equal(parseProblem('npm test'), null);
+  assert.match(parseProblem('npm test |'), /`\|` has no command after it/);
+  assert.match(parseProblem("npm test 'unclosed"), /single quote is not closed/);
+});
+
+test('a broken shell is unknown, names the broken part, and keeps partial commands', () => {
+  const broken = [
+    ['npm test |', ['npm test'], /`\|` has no command after it/],
+    ['npm test &&', ['npm test'], /`&&` has no command after it/],
+    ['npm test && ;', ['npm test'], /`&&` has no command after it/],
+    ["npm test 'unclosed", ['npm test'], /single quote is not closed/],
+    ['npm test "unclosed', ['npm test'], /double quote is not closed/],
+    ['npm test $(echo hi', ['npm test'], /command substitution `\$\(` is not closed/],
+    ['if npm test; then echo ok', ['npm test', 'echo ok'], /`if` has no `fi`/],
+    ['then echo hi', [], /unexpected `then`/],
+    ["bash -c 'npm test |'", ["bash -c 'npm test |'", 'npm test'], /in `bash -c`.*`\|` has no command after it/],
+  ];
+
+  for (const [step, expectedCommands, pattern] of broken) {
+    assert.deepEqual(commands(step), expectedCommands, step);
+    for (const place of PLACES) {
+      // judge does not validate the command when the shell cannot parse the step.
+      const answer = judge(step, place, 'not-a-command');
+      assert.equal(answer.verdict, 'unknown', `${step} in ${place}`);
+      assert.match(answer.reason, pattern, `${step} in ${place}`);
+    }
+  }
+});
+
+test('conditions on the machine that are not in the paste can go either way', () => {
+  for (const place of PLACES) {
+    for (const step of [
+      'command -v npm || npm test',
+      'which npm || npm test',
+      'type npm || npm test',
+      'hash npm || npm test',
+    ]) {
+      assert.equal(verdict(step, place, 'npm test'), 'unknown', `${step} in ${place}`);
+      assert.match(reason(step, place, 'npm test'), /not in the paste/);
+    }
+    assert.equal(verdict('command -v npm && npm test', place, 'npm test'), 'can');
+  }
+});
+
+test('a broken pipe with a lone ! after it is a parse error', () => {
+  assert.match(parseProblem('npm test | ! tee log.txt'), /unexpected `!`/);
+  assert.deepEqual(commands('npm test | ! tee log.txt'), ['npm test']);
+  assert.equal(verdict('npm test | ! tee log.txt', 'github', 'npm test'), 'unknown');
+});
+
+test('subshells and function calls do not keep an inner && exemption', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('set -e; (npm test && echo ok); echo done', place, 'npm test'), 'can');
+    assert.equal(verdict('set -e; f() { npm test && echo ok; }; f; echo done', place, 'npm test'), 'can');
+    assert.equal(verdict('set -e; (npm test || echo ok); echo done', place, 'npm test'), 'cannot');
+  }
+});
+
+test('suggested changes for "cannot" really paste back and also pass when the check passes', () => {
+  const trailing = 'npm test | tee log.txt; echo done';
+  const wrapped = reason(trailing, 'package', 'npm test');
+  assert.match(wrapped, /bash -eo pipefail -c 'npm test \| tee log\.txt; echo done'/);
+  assert.equal(verdict("bash -eo pipefail -c 'npm test | tee log.txt; echo done'", 'package', 'npm test'), 'can');
+
+  for (const [step, place] of [
+    ['echo "$(npm test)"', 'package'],
+    ['npm test && echo ok; echo after', 'package'],
+    ['bash -c "npm test; echo done"', 'package'],
+    ['npm test || true; echo done', 'package'],
+    ['! npm test; echo done', 'package'],
+  ]) {
+    assert.match(reason(step, place, 'npm test'), /Run `npm test` on its own instead\./, step);
+    assert.equal(verdict('npm test', place, 'npm test'), 'can');
+  }
+});
+
+test('commands: nested substitutions inside parameter expansion are listed', () => {
+  assert.deepEqual(commands('FOO=${BAR:-$(date)}'), ['date']);
+  assert.deepEqual(commands('echo ${X:-$(date)}'), ['echo ${X:-$(date)}', 'date']);
+  assert.deepEqual(commands('echo "${X:-$(date)}"'), ['echo "${X:-$(date)}"', 'date']);
+});
+
+test('a workflow expression is missing text that could change the verdict', () => {
+  for (const place of PLACES) {
+    for (const step of [
+      'npm test ${{ inputs.option }}',
+      'npm test -- ${{ inputs.option }}',
+      'npm test "${{ github.event.inputs.option }}"',
+      'run: npm test ${{ inputs.option }}',
+      'npm test | tee ${{ inputs.option }}',
+      'npm test || ${{ inputs.option }}',
+    ]) {
+      const command = commands(step).find((item) => item.includes('npm test'));
+      const answer = judge(step, place, command);
+      assert.equal(answer.verdict, 'unknown', `${step} in ${place}`);
+      assert.match(answer.reason, /\$\{\{/, step);
+      assert.match(answer.reason, /not in the paste/, step);
+    }
+    assert.equal(verdict('npm test || true', place, 'npm test'), 'cannot');
+  }
+});
+
+test('bash-only redirection &> backgrounds the check under dash', () => {
+  for (const step of [
+    'npm test &> log.txt',
+    'npm test &>> log.txt',
+    '"test": "npm test &> log.txt"',
+  ]) {
+    assert.equal(verdict(step, 'github', 'npm test'), 'can');
+    assert.equal(verdict(step, 'github-bash', 'npm test'), 'can');
+    const answer = judge(step, 'package', 'npm test');
+    assert.equal(answer.verdict, 'cannot', step);
+    assert.match(answer.reason, /In dash/);
+    assert.match(answer.reason, /&>/);
+  }
+  const simple = judge('npm test &> log.txt', 'package', 'npm test');
+  assert.match(simple.reason, /npm test > log\.txt 2>&1/);
+  assert.equal(verdict('npm test > log.txt 2>&1', 'package', 'npm test'), 'can');
+  assert.equal(verdict('npm test > log.txt 2>&1', 'github', 'npm test'), 'can');
+
+  // `&>` inside sh -c is dash too; inside bash -c it is bash.
+  assert.equal(verdict('sh -c "npm test &> log.txt"', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('bash -c "npm test &> log.txt"', 'github', 'npm test'), 'can');
+});
+
+test('[[ is a command that always fails under dash, not a condition', () => {
+  assert.equal(verdict('[[ -f x ]] || npm test', 'github', 'npm test'), 'unknown');
+  assert.equal(verdict('[[ -f x ]] || npm test', 'package', 'npm test'), 'can');
+  assert.equal(verdict('[[ -f x ]] && npm test', 'package', 'npm test'), 'can');
+  assert.equal(verdict('if [[ -f x ]]; then npm test; fi', 'package', 'npm test'), 'cannot');
+});
+
+test('a workflow expression after the check does not hide a failure under bash -e', () => {
+  for (const step of [
+    'npm test\necho "Commit: ${{ github.sha }}"',
+    'npm test; echo "Commit: ${{ github.sha }}"',
+    'run: |\n  npm test\n  echo "Commit: ${{ github.sha }}"',
+  ]) {
+    const github = judge(step, 'github', 'npm test');
+    assert.equal(github.verdict, 'can', step);
+    assert.equal(github.reason, 'If `npm test` fails, so does the step.');
+    assert.equal(verdict(step, 'github-bash', 'npm test'), 'can');
+  }
+  // Under package.json there is no -e, so the later line still runs and is
+  // reached; arbitrary substituted text there can change the final status.
+  assert.equal(verdict('npm test\necho "Commit: ${{ github.sha }}"', 'package', 'npm test'), 'unknown');
+});
+
+test('a workflow expression in the same command list as the check still matters', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test && echo "${{ github.sha }}"', place, 'npm test'), 'unknown');
+  }
+});
