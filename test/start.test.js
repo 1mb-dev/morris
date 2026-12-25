@@ -91,7 +91,9 @@ describe("a start", { concurrency: 3, skip }, () => {
 		const { status, stderr } = check();
 		assert.equal(status, 1);
 		assert.match(stderr, /the box cannot read the npm that came with .*: brew install node/);
-		at.git("config", "morris.check", "true");
+		at.git("config", "morris.check", "npm run lint");
+		assert.match(check().stderr, /check is `npm run lint`, and the box cannot read the npm/);
+		at.git("config", "morris.check", "true || ./npm-lint.sh");
 		assert.doesNotMatch(check().stderr, /cannot read the npm/);
 	});
 
@@ -155,8 +157,6 @@ describe("a start", { concurrency: 3, skip }, () => {
 		child.stdin.end();
 		await new Promise((resolve) => child.on("close", resolve));
 		stub.close();
-	});
-
 	test("a job whose stdin cannot be read is stopped", async () => {
 		const at = setup("stdin-unreadable", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);
@@ -182,6 +182,8 @@ describe("a start", { concurrency: 3, skip }, () => {
 		const answers = [await go("--model", "stub/stub", "--print", "hello"), await go("-c", "--print", "again")];
 		stub.close();
 		assert.deepEqual(answers, [[0, "ALPHA"], [0, "BETA"]]);
+	});
+
 	});
 
 	test("without a key a job stops with the command to sign in", () => {

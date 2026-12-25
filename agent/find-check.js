@@ -8,7 +8,7 @@ function read(root, name) {
 	if (!existsSync(path)) return undefined;
 	const file = realpathSync(path);
 	if (!file.startsWith(realpathSync(root) + sep) || !statSync(file).isFile()) {
-		throw new Error(`${path} is no plain file inside the project, so its check cannot be read. Name the check: git config morris.check '<command>'`);
+		throw new Error(`${path} is no plain file inside the project, so its check cannot be read. Put a plain file there, or name the check: git config morris.check '<command>'`);
 	}
 	return readFileSync(file, "utf8");
 }
