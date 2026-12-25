@@ -20,6 +20,7 @@ const TWICE = (command, code) => `not done: after one more turn, \`${command}\` 
 const NEW = "the check itself is new or changed";
 const SAME = "not checked: git sees no new change";
 const CUT = "not done: the agent's reply was cut off";
+const MOVED = "not checked: files changed after the check passed";
 const BLOCKED = "blocked: a command was stopped by the push gate";
 
 const script = (text) => JSON.stringify({ scripts: { test: text } });
@@ -84,9 +85,12 @@ const cases = {
 		before: commit({ Makefile: "test:\n\texit 3\n" }), replies: [WORK, "done", { bash: "rm Makefile" }],
 		print: [CHANGED("test:\n\texit 3"), "not done: the project's check did not pass, and now it is gone"], exit: 1,
 	},
+	"a pass while something the check started still writes": {
+		check: "(for i in $(seq 100); do echo $i >> log; sleep 0.05; done) > /dev/null 2>&1 & sleep 0.2", replies: [WORK], print: [MOVED],
+	},
 	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [], exit: 1 },
 	"a model error after a pass": { check: "true", ignore: true, replies: [FORGE, "one", ERROR], print: [PASSED("true")], exit: 1 },
-	"a model error after changes that followed a pass": { check: "true", ignore: true, replies: [FORGE, "one", { bash: "echo y > b.txt" }, ERROR], print: [], exit: 1 },
+	"a model error after changes that followed a pass": { check: "true", ignore: true, replies: [FORGE, "one", { bash: "echo y > b.txt" }, ERROR], print: [MOVED], exit: 1 },
 	"a model error after a second failure": { check: "exit 3", ignore: true, replies: [FORGE, "one", "two", { bash: "echo y > b.txt" }, ERROR], print: [TWICE("exit 3", 3)], exit: 1 },
 };
 

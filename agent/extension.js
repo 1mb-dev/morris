@@ -121,9 +121,10 @@ export default function (pi) {
 	}
 
 	async function giveVerdict(ctx) {
-		const given = verdict;
+		let given = verdict;
 		verdict = undefined;
-		if (!given || (given.passed && moved(await fingerprint()))) return;
+		if (!given) return;
+		if (given.passed && moved(await fingerprint())) given = { text: "not checked: files changed after the check passed" };
 		if (given.check) vouch(given.check);
 		if (given.printOnly && ctx.hasUI) return;
 		say(ctx, given.text, given.passed && !given.changed ? "info" : "warning");
