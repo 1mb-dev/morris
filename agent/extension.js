@@ -234,7 +234,9 @@ export default function (pi) {
 			return undefined;
 		}
 		if (ended === "stopped") {
-			verdict = { text: `not checked: \`${command}\` was stopped` };
+			verdict = handedBack
+				? { failed: true, text: "not done: the project's check did not pass, and its next run was stopped" }
+				: { text: `not checked: \`${command}\` was stopped` };
 			return undefined;
 		}
 		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : code === null ? "was killed" : `failed (exit ${code})`;
