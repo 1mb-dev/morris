@@ -13,6 +13,15 @@ const MORRIS = join(import.meta.dirname, "../bin/morris.js");
 const PROBE = join(import.meta.dirname, "../lib/playbook-probe.js");
 const morris = (at, ...args) => spawnSync(process.execPath, [MORRIS, ...args], { cwd: at.project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(at.base, "state") } });
 
+// morris itself, on a scripted stand-in for the model.
+async function scripted(at, replies) {
+	const stub = await model(replies);
+	const state = stateDirs(join(at.base, "state"));
+	writeFileSync(join(state.root, "settings.json"), JSON.stringify({ defaultProvider: "stub", defaultModel: "stub" }));
+	writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
+	return { stub, state };
+}
+
 test("flags that undo what was just checked are refused, and only as flags", () => {
 	const at = setup("flags");
 	for (const flag of ["--no-extensions", "-ne", "--no-skills", "-ns", "--no-context-files", "-nc", "--approve", "-a", "--agent-dir"]) {
@@ -65,12 +74,32 @@ describe("a start", { concurrency: 3, skip }, () => {
 		}
 	});
 
+	for (const [name, sent, ends, seen, said] of [
+		["stays open and silent", "", false, "hello", /^morris: nothing came in on stdin/m],
+		["brings text", "PIPED TEXT", true, "PIPED TEXT", /^(?!.*nothing came in)/s],
+		["is closed", "", true, "hello", /^(?!.*nothing came in)/s],
+	]) {
+		test(`a print job whose stdin ${name} runs`, async () => {
+			const at = setup(`stdin-${name.replaceAll(" ", "-")}`, "true");
+			const { stub, state } = await scripted(at, ["ALPHA"]);
+			const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--print", "hello"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 40_000 });
+			let out = "";
+			let errors = "";
+			child.stdout.on("data", (data) => (out += data));
+			child.stderr.on("data", (data) => (errors += data));
+			if (sent) child.stdin.write(sent);
+			if (ends) child.stdin.end();
+			const code = await new Promise((resolve) => child.on("close", resolve));
+			stub.close();
+			assert.deepEqual([code, out.trim()], [0, "ALPHA"], errors);
+			assert.match(JSON.stringify(stub.requests[0].messages.at(-1)), new RegExp(seen));
+			assert.match(errors, said);
+		});
+	}
+
 	test("leaving a talk names the way back into the box, last", async () => {
 		const at = setup("leaving", "true");
-		const stub = await model(["ALPHA"]);
-		const state = stateDirs(join(at.base, "state"));
-		writeFileSync(join(state.root, "settings.json"), JSON.stringify({ defaultProvider: "stub", defaultModel: "stub" }));
-		writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
+		const { stub, state } = await scripted(at, ["ALPHA"]);
 		const script = `set timeout 60\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect ALPHA\nsleep 2\nsend "\\004"\nexpect eof\n`;
 		const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
 		let out = "";

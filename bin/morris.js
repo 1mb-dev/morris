@@ -19,6 +19,8 @@ const USAGE = `Usage: morris                  check the box and the playbook, th
 
 Other arguments go to Pi. To choose the project's check: git config morris.check '<command>'`;
 
+const STDIN_MS = 5_000;
+
 // Pi's own flags that undo what morris has just checked.
 const OFF = {
 	"turns off the project's check and the push gate": ["--no-extensions", "-ne"],
@@ -45,17 +47,34 @@ async function check(box, playbook) {
 
 function start(box, args) {
 	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
-	const child = spawn(program, all, { cwd: process.cwd(), env: boxEnv(box), stdio: "inherit" });
+	const piped = !process.stdin.isTTY && ["--print", "-p"].some((flag) => args.includes(flag)) && !args.includes("rpc");
+	const child = spawn(program, all, { cwd: process.cwd(), env: boxEnv(box), stdio: [piped ? "pipe" : "inherit", "inherit", "inherit"] });
+	if (piped) feed(child.stdin);
 	// The terminal sends Ctrl+C to both; Pi decides what it means.
 	process.on("SIGINT", () => {});
 	for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
 		child.on("close", (code, signal) => {
+			if (piped) process.stdin.destroy(); // still open, it would keep morris running
 			if (talks(args) && readdirSync(box.state.sessions).some((name) => name.endsWith(".jsonl"))) console.log(`To go on in the box: ${command()} -c`);
 			resolve(code ?? 128 + constants.signals[signal]);
 		});
 	});
+}
+
+// Pi waits for the end of stdin before it starts on a job. A program that calls morris may leave it
+// open and never write to it.
+function feed(input) {
+	const wait = setTimeout(() => {
+		console.error(`morris: nothing came in on stdin for ${STDIN_MS / 1000} seconds, so the job starts without it`);
+		process.stdin.destroy();
+		input.end();
+	}, STDIN_MS);
+	for (const event of ["data", "end", "error"]) process.stdin.once(event, () => clearTimeout(wait));
+	input.on("error", () => {}); // Pi may end before it has read everything
+	input.on("close", () => clearTimeout(wait));
+	process.stdin.pipe(input);
 }
 
 // Pi ends a talk with a resume line of its own, which starts it without the box.
