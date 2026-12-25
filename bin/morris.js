@@ -54,7 +54,10 @@ async function check(box, playbook) {
 }
 
 function start(box, args) {
-	const [program, rest] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
+	// Without it Pi trusts a project that has no Pi settings yet, and /reload would load what the agent
+	// wrote since. First, where no other flag can take it for a value.
+	const all = isCommand(args) ? args : ["--no-approve", ...args];
+	const [program, rest] = boxed(profile(box), [process.execPath, box.pi.cli, ...all]);
 	const piped = !process.stdin.isTTY && !isCommand(args) && !isRpc(args);
 	const child = spawn(program, rest, { cwd: box.cwd ?? process.cwd(), env: boxEnv(box), stdio: [piped ? "pipe" : "inherit", "inherit", "inherit"] });
 	const fed = !piped || feed(child);

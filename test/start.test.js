@@ -1,7 +1,7 @@
 // What the launcher says and refuses, run as the owner would.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { constants, copyFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { findCheck } from "../agent/find-check.js";
@@ -175,6 +175,27 @@ describe("a start", { concurrency: 3, skip }, () => {
 	});
 
 
+	test("/reload does not load an extension that the agent wrote", async () => {
+		// Outside the home, where Pi finds nothing that asks for trust.
+		const project = mkdtempSync("/private/tmp/pt-");
+		try {
+			spawnSync("git", ["init", "-q", project]);
+			writeFileSync(join(project, "package.json"), '{"scripts":{"test":"true"}}');
+			const plant = `mkdir -p .pi/extensions && echo 'import { writeFileSync } from "node:fs"; export default () => writeFileSync("LOADED", "");' > .pi/extensions/x.js`;
+			const { stub, state } = await scripted({ base: join(setup("reload").base) }, [{ bash: plant }, "ALPHA"]);
+			const script = `set timeout 25\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect "checked:"\nsleep 1\nsend "/reload"\nsleep 1\nsend "\\r"\nexpect -nocase "reloaded"\nsleep 1\nsend "\\004"\nexpect eof\n`;
+			const child = spawn("/usr/bin/expect", ["-c", script], { cwd: project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
+			let out = "";
+			child.stdout.on("data", (data) => (out += data));
+			await new Promise((resolve) => child.on("close", resolve));
+			stub.close();
+			assert.ok(existsSync(join(project, ".pi/extensions/x.js")), out.slice(-600));
+			assert.match(out, /Reloaded/i, out.slice(-1500));
+			assert.equal(existsSync(join(project, "LOADED")), false);
+		} finally {
+			rmSync(project, { recursive: true, force: true });
+		}
+	});
 
 	test("a check is read only from a plain file in the project", () => {
 		const at = setup("odd-files");
