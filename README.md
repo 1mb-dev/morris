@@ -32,7 +32,8 @@ DeepSeek is the default. For another provider, set `defaultProvider` and `defaul
 morris                 # check everything, then talk
 morris -c              # go on with the last session here
 morris --print "job"   # one job, no questions: the answer on stdout, the verdict on stderr.
-                       # Anything on stdin goes with the job; with nothing to give, add </dev/null
+                       # Anything that starts to arrive on stdin within 5 seconds goes with the job;
+                       # save slower output to a file first. With nothing to give, add </dev/null
 morris check           # only check
 ```
 
