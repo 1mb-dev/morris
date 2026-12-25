@@ -35,7 +35,7 @@ morris keeps its own Pi folder, sign-in included, in `~/.morris` and leaves `~/.
 
 At every start morris plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it, or Pi does not start.
 
-morris also refuses to start where the agent could plant something that you would run later: in a bare repo, in a repo whose settings include another file, when the hooks folder you set does not exist, or when your `PATH` has a relative entry or a folder in the project, such as `node_modules/.bin`.
+morris also refuses to start where the agent could plant something that you would run later: in a bare repo, in a repo whose settings include another file or whose git data is not in its own `.git`, in a dotfiles repo that your home links into, when the hooks folder you set does not exist, or when your `PATH` has a relative entry or a folder in the project, such as `node_modules/.bin`.
 
 What the box does not do:
 

@@ -1,7 +1,7 @@
 // Ways a boxed process could get code run, or read something, outside the box.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -63,6 +63,36 @@ test("git settings kept in another file are refused, since the agent may be able
 	git("config", "extensions.worktreeConfig", "true");
 	git("config", "--worktree", "include.path", "../shared.gitconfig");
 	assert.throws(() => findProject(project, box.state), /include another file/, "config.worktree");
+});
+
+test("git data kept elsewhere in the project is refused, since only .git is guarded", () => {
+	const { box, project } = setup("separate", { repo: false });
+	execFileSync("git", ["init", "-q", `--separate-git-dir=${project}/data`, project]);
+	assert.throws(() => findProject(project, box.state), /not in its own \.git folder/);
+	const linked = setup("linked");
+	renameSync(join(linked.project, ".git"), join(linked.project, "data"));
+	symlinkSync("data", join(linked.project, ".git"));
+	assert.throws(() => findProject(linked.project, linked.box.state), /not in its own \.git folder/);
+});
+
+test("a project that the owner's own settings are links into is refused", () => {
+	const { box, project } = setup("dotfiles");
+	const home = join(root, "dotfiles", "home");
+	mkdirSync(join(home, ".config"), { recursive: true });
+	writeFileSync(join(project, "zshrc"), "");
+	symlinkSync(project, join(home, "shortcut"));
+	const before = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		assert.equal(findProject(project, box.state), project);
+		for (const link of [".zshrc", ".config/zsh"]) {
+			symlinkSync(join(project, "zshrc"), join(home, link));
+			assert.throws(() => findProject(project, box.state), (error) => error.message.includes(`${join(home, link)} is a link into`), link);
+			rmSync(join(home, link));
+		}
+	} finally {
+		process.env.HOME = before;
+	}
 });
 
 test("a bare repo is refused, since its hooks and settings lie open", () => {
