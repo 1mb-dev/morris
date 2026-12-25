@@ -17,9 +17,6 @@ const TREE = "morris-tree";
 const CHECK = "morris-vouched";
 const RECORD = "morris-record";
 
-// Text the agent may have written, as one line: a line break in it could pass for a notice of ours.
-const quote = (text) => JSON.stringify(text).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?");
-
 // Changes when the file does. Never throws: the agent decides what is there, and an error here would
 // skip the check.
 function stamp(path) {
@@ -107,7 +104,9 @@ export default function (pi) {
 		return undefined;
 	}
 
-	function say(ctx, text, type = "warning") {
+	// On one line: a line break in text the agent wrote could pass for a notice of ours.
+	function say(ctx, message, type = "warning") {
+		const text = message.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?");
 		if (ctx.hasUI) ctx.ui.notify(text, type);
 		else console.error(`morris: ${text}`);
 	}
@@ -210,7 +209,7 @@ export default function (pi) {
 		verdict = undefined;
 		const found = await findCheck();
 		if (known && found?.text !== known.text) {
-			say(ctx, `the project's check changed. It was: ${quote(known.text)}. It is now: ${found ? quote(found.text) : "gone"}`);
+			say(ctx, `the project's check changed. It was: ${JSON.stringify(known.text)}. It is now: ${found ? JSON.stringify(found.text) : "gone"}`);
 		}
 		known = found;
 		if (!found) {
