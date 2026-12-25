@@ -5,7 +5,6 @@ import { constants } from "node:os";
 import { basename, join } from "node:path";
 import { findCheck } from "../agent/find-check.js";
 import { boxed, boxEnv, findPi, findProject, git, npmWorks, profile, stateDirs } from "../lib/box.js";
-import { BUDGET, capture, measure } from "../lib/budget.js";
 import { checkBox } from "../lib/check.js";
 import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
 import { ownSettings, writeSetup, writeShared } from "../lib/setup.js";
@@ -15,7 +14,6 @@ const USAGE = `Usage: morris                  check the box and the playbook, th
        morris --print "job"    one job, no questions: the answer on stdout, the verdict on stderr
        morris check            only check: plant test files, prove the box keeps them out,
                                prove Pi loads the playbook and its push gate
-       morris budget           count the tokens sent before your first message
 
 Other arguments go to Pi. To choose the project's check: git config morris.check '<command>'`;
 
@@ -126,16 +124,6 @@ async function auth(state, args) {
 	return problems.length ? 1 : start(box, args);
 }
 
-async function budget(box, playbook) {
-	const { parts, total } = measure(await capture(box, playbook), readFileSync(join(box.state.agent, "AGENTS.md"), "utf8"));
-	for (const [name, size] of Object.entries(parts)) console.log(`${String(size).padStart(6)}  ${name}`);
-	console.log(`${String(total).padStart(6)}  total of ${BUDGET}, estimated at four characters a token`);
-	console.log("        not counted: a project's own AGENTS.md or CLAUDE.md, which Pi adds");
-	if (total <= BUDGET) return 0;
-	console.error(`FAIL over the budget by ${total - BUDGET}`);
-	return 1;
-}
-
 async function main(args) {
 	if (["help", "-h", "--help"].includes(args[0])) {
 		console.log(USAGE);
@@ -171,7 +159,6 @@ async function main(args) {
 	}
 	const provider = settings.defaultProvider;
 	writeSetup(state, playbook);
-	if (args[0] === "budget") return budget(box, playbook);
 	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
 	if (/\bnp[mx]\b/.test(found?.command) && !npmWorks(box)) {
 		throw new Error(`the project's check is \`${found.command}\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);

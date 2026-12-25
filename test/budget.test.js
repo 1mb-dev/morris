@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { measure } from "../lib/budget.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { findPi, stateDirs } from "../lib/box.js";
+import { findPlaybook } from "../lib/playbook.js";
+import { writeSetup } from "../lib/setup.js";
+import { capture, measure } from "./helpers/budget.js";
+import { setup, skip } from "./helpers/session.js";
+
+const BUDGET = 5_000; // tokens sent before the first message
+const SEARCH = 400; // what the search tool takes, for a run that cannot reach Exa for its description
 
 const tool = { type: "function", function: { name: "read", description: "x".repeat(400) } };
 
@@ -20,4 +29,17 @@ test("a system prompt outside the messages is counted too", () => {
 	assert.equal(count({ system: [{ type: "text", text: "x".repeat(400) }] }), 100);
 	assert.equal(count({ instructions: "x".repeat(400) }), 100);
 	assert.equal(count({ systemInstruction: { parts: [{ text: "x".repeat(400) }] } }), 100);
+});
+
+test("what is sent before the first message fits the budget", { skip }, async () => {
+	const at = setup("budget");
+	const playbook = findPlaybook();
+	const box = { state: stateDirs(join(at.base, "state")), project: at.project, pi: findPi(), readFiles: playbook.readFiles };
+	writeSetup(box.state, playbook);
+	const instructions = readFileSync(join(box.state.agent, "AGENTS.md"), "utf8");
+	const { parts, tools, total } = measure(await capture(box, playbook), instructions);
+	assert.ok(parts["AGENTS.md"] > 500 && parts["playbook skills"] > 500, JSON.stringify(parts));
+	assert.ok(tools.includes("fresh_review"), JSON.stringify(tools));
+	const searched = tools.some((name) => name.includes("web_search"));
+	assert.ok(total + (searched ? 0 : SEARCH) <= BUDGET, `${total} tokens: ${JSON.stringify(parts)}`);
 });

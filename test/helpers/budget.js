@@ -6,10 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boxed, boxEnv, profile, realPath, stateDirs } from "./box.js";
-import { ownSettings, writeSetup } from "./setup.js";
+import { boxed, boxEnv, profile, realPath, stateDirs } from "../../lib/box.js";
+import { ownSettings, writeSetup } from "../../lib/setup.js";
 
-export const BUDGET = 5_000;
 const TIMEOUT_MS = 45_000;
 const FIRST_MESSAGE = "morris-first-message";
 // Characters over four: an estimate, to be checked against the provider's own count.
