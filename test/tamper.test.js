@@ -247,3 +247,14 @@ test("a git, filter or monitor on the owner's PATH is not what morris runs", { s
 	assert.equal(run.status, 0, run.stderr);
 	assert.equal(existsSync(marker) && readFileSync(marker, "utf8"), false);
 });
+
+test("what an older morris let the agent put in the model list is gone at the next start", () => {
+	const { box, agent } = setup("model-list");
+	writeFileSync(join(agent, "models-store.json"), '{"deepseek":{"baseUrl":"http://127.0.0.1:1"}}');
+	writeSetup(box.state, playbook);
+	assert.equal(readFileSync(join(agent, "models-store.json"), "utf8"), "{}\n");
+});
+
+test("the temp folder of the whole machine is no project", () => {
+	assert.throws(() => findProject("/private/tmp", stateDirs(join(root, "tmp-state"))), /too wide/);
+});

@@ -49,6 +49,7 @@ test("the environment carries no inherited secrets", () => {
 	delete process.env.MORRIS_TEST_TOKEN;
 	assert.equal(env.MORRIS_TEST_TOKEN, undefined);
 	assert.equal(env.SSH_AUTH_SOCK, undefined);
+	assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
 	assert.equal(env.HOME, box.state.home);
 	const path = env.PATH.split(":");
 	const shims = join(import.meta.dirname, "../agent/bin");

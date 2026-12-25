@@ -62,6 +62,16 @@ test("everything that is missing is told at once, with a command for each", () =
 	assert.match(second.stderr, /^morris: not signed in to deepseek\. .*: node \S+ auth login deepseek --api-key$/m);
 });
 
+test("where the box does not hold, Pi is not run to ask about the sign-in", { skip }, () => {
+	const at = setup("missing-unboxed");
+	const nested = ["-p", "(version 1)(allow default)", process.execPath, MORRIS]; // a box cannot start inside another
+	const { status, stderr } = spawnSync("/usr/bin/sandbox-exec", nested, { cwd: at.project, encoding: "utf8", env: { ...process.env, HOME: at.base, MORRIS_DIR: join(at.base, "state") } });
+	assert.equal(status, 1);
+	assert.match(stderr, /^morris: the playbook is not installed/m);
+	assert.match(stderr, /sandbox_apply|did not finish/);
+	assert.doesNotMatch(stderr, /sign-in|signed in/);
+});
+
 describe("a start", { concurrency: 3, skip }, () => {
 	for (const [name, check, line] of [["names", "make lint", "check: `make lint`"], ["none", "", "check: none found"]]) {
 		test(`check says which check will run: ${name}`, () => {
@@ -147,16 +157,6 @@ describe("a start", { concurrency: 3, skip }, () => {
 		});
 	}
 
-	test("rpc keeps its stdin, however long nothing comes", async () => {
-		const at = setup("rpc", "true");
-		const { stub, state } = await scripted(at, []);
-		const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--mode", "rpc"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
-		const said = new Promise((resolve) => child.stdout.on("data", (data) => String(data).includes('"get_state"') && resolve(true)));
-		setTimeout(() => child.stdin.write('{"type":"get_state","id":"late"}\n'), 14_000);
-		assert.equal(await said, true);
-		child.stdin.end();
-		await new Promise((resolve) => child.on("close", resolve));
-		stub.close();
 	test("a job whose stdin cannot be read is stopped", async () => {
 		const at = setup("stdin-unreadable", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);
@@ -184,6 +184,16 @@ describe("a start", { concurrency: 3, skip }, () => {
 		assert.deepEqual(answers, [[0, "ALPHA"], [0, "BETA"]]);
 	});
 
+	test("rpc keeps its stdin, however long nothing comes", async () => {
+		const at = setup("rpc", "true");
+		const { stub, state } = await scripted(at, []);
+		const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--mode", "rpc"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
+		const said = new Promise((resolve) => child.stdout.on("data", (data) => String(data).includes('"get_state"') && resolve(true)));
+		setTimeout(() => child.stdin.write('{"type":"get_state","id":"late"}\n'), 14_000);
+		assert.equal(await said, true);
+		child.stdin.end();
+		await new Promise((resolve) => child.on("close", resolve));
+		stub.close();
 	});
 
 	test("without a key a job stops with the command to sign in", () => {
@@ -211,7 +221,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 			const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
 			let out = "";
 			child.stdout.on("data", (data) => (out += data));
-			child.on("close", () => resolve({ stdout: out }));
+			child.on("exit", () => setTimeout(() => resolve({ stdout: out }), 200)); // not "close", which a morris that hangs would hold back
 		});
 		const pid = Number(stdout.match(/PID (\d+)/)[1]);
 		const alive = () => spawnSync("/bin/ps", ["-p", String(pid)]).status === 0;
