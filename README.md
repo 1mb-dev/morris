@@ -22,7 +22,9 @@ morris auth login deepseek --api-key   # asks for an API key, which the provider
 morris check                           # says what is missing, and which check it found
 ```
 
-DeepSeek is the default. For another provider, set `defaultProvider` and `defaultModel` in `~/.morris/settings.json`, and sign in to that one. Use `morris auth` for that, not `/login`: the sign-in is closed to the agent, so nothing inside a talk can change it. For the same reason an account sign-in, the kind without a key, runs out and has to be repeated.
+Give morris a key of its own, with a low spending limit if your provider has one. The agent can read it and the network is open, so be ready to revoke it.
+
+DeepSeek is the default. For another provider, set `defaultProvider` and `defaultModel` in `~/.morris/settings.json`, and sign in to that one. Use `morris auth` for that, not `/login`: the agent can read the sign-in but not change it, so signing in happens outside a talk. For the same reason an account sign-in, the kind without a key, runs out and has to be repeated.
 
 ## Use
 
