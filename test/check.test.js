@@ -19,6 +19,11 @@ test("the box holds, and the check cleans up after itself", async () => {
 	assert.deepEqual(readdirSync(box.state.tmp), []);
 });
 
+test("a long path to morris's folder is no obstacle", async () => {
+	const state = stateDirs(join(root, "long".repeat(30)));
+	assert.deepEqual(await checkBox({ ...box, state }), []);
+});
+
 const FILE_ROUTES = ["read", "grep", "bash cat", "symlink", "symlinked CLAUDE.md", "playbook private notes", "child process"];
 const holes = [
 	["reads", (text, plan) => `${text}(allow file-read* (subpath "${plan.canaryDir}"))`, FILE_ROUTES],
