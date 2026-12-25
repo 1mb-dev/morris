@@ -45,8 +45,30 @@ test("a custom hooks folder that does not exist yet is refused, since its name c
 	const { box, project } = setup("missing");
 	execFileSync("git", ["-C", project, "config", "core.hooksPath", ".husky/_"]);
 	assert.throws(() => findProject(project, box.state), /mkdir -p '.*\.husky\/_'/);
+	execFileSync("git", ["-C", project, "config", "core.hooksPath", `/System/Volumes/Data${project}/.husky/_`]);
+	assert.throws(() => findProject(project, box.state), /mkdir -p '.*\.husky\/_'/, "another spelling");
 	mkdirSync(join(project, ".husky/_"), { recursive: true });
 	assert.equal(findProject(project, box.state), project);
+});
+
+test("git settings kept in another file are refused, since the agent may be able to change it", () => {
+	const { box, project } = setup("include");
+	const git = (...args) => execFileSync("git", ["-C", project, ...args]);
+	for (const key of ["include.path", "includeIf.gitdir:/x/.path", "INCLUDE.Path"]) {
+		git("config", key, "../shared.gitconfig");
+		assert.throws(() => findProject(project, box.state), /git settings of .* include another file/, key);
+		git("config", "--unset", key);
+		assert.equal(findProject(project, box.state), project);
+	}
+	git("config", "extensions.worktreeConfig", "true");
+	git("config", "--worktree", "include.path", "../shared.gitconfig");
+	assert.throws(() => findProject(project, box.state), /include another file/, "config.worktree");
+});
+
+test("a bare repo is refused, since its hooks and settings lie open", () => {
+	const { box, project } = setup("bare-project", { repo: false });
+	execFileSync("git", ["init", "-q", "--bare", project]);
+	for (const dir of [project, join(project, "hooks")]) assert.throws(() => findProject(dir, box.state), /is in a bare git repo/, dir);
 });
 
 test("a repo cannot be built in the open parts of .git and moved out", () => {
@@ -98,7 +120,7 @@ test("a planted submodule cannot run code on the owner's next git status", () =>
 	assert.equal(existsSync(join(project, "elsewhere/.git")), false);
 });
 
-test("a planted bare repo cannot point the next start at another folder", () => {
+test("a folder laid out as a bare repo cannot point the next start at another folder", () => {
 	const { box, project, shell } = setup("bare", { repo: false });
 	const other = join(root, "bare", "other");
 	mkdirSync(other);
@@ -106,7 +128,7 @@ test("a planted bare repo cannot point the next start at another folder", () => 
 	shell(layout);
 	assert.equal(existsSync(join(project, "HEAD")), false);
 	execFileSync("/bin/bash", ["-c", layout.replace("mkdir", "mkdir -p")], { cwd: project });
-	assert.equal(findProject(project, box.state), project);
+	assert.throws(() => findProject(project, box.state), /is in a bare git repo/);
 });
 
 test("everyday git work still runs", () => {

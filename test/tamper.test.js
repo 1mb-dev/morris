@@ -173,6 +173,28 @@ test("no folder the agent can write to is on the box's PATH, however it is spell
 	}
 });
 
+test("a PATH that leads into the project, or follows the current folder, is refused", () => {
+	const away = realpathSync(mkdtempSync("/tmp/pt-"));
+	const project = join(away, "project");
+	mkdirSync(join(project, "bin"), { recursive: true });
+	symlinkSync(join(project, "bin"), join(away, "link"));
+	const state = stateDirs(join(away, "state"), project);
+	const before = process.env.PATH;
+	const start = (entry) => {
+		process.env.PATH = `/usr/bin:${entry}:/bin`;
+		return findProject(project, state);
+	};
+	try {
+		for (const entry of ["", ".", "node_modules/.bin", project, join(project, "bin"), join(project, "gone/.bin"), `/System/Volumes/Data${project}/gone`, `${project.toUpperCase()}/gone`, join(away, "link"), join(away, "link/gone"), join(state.tmp, "bin")]) {
+			assert.throws(() => start(entry), (error) => error.message.includes(`your PATH has "${entry}"`), entry);
+		}
+		for (const entry of ["/usr/libexec", join(away, "gone"), `${project}-other`, join(state.root, "bin")]) assert.equal(start(entry), project, entry);
+	} finally {
+		process.env.PATH = before;
+		rmSync(away, { recursive: true, force: true });
+	}
+});
+
 test("a project that holds the node or git morris runs is refused", () => {
 	const project = join(root, "own-node");
 	mkdirSync(join(project, "bin"), { recursive: true });
@@ -194,7 +216,7 @@ test("a Pi in a folder the agent can write to is refused", () => {
 	const { box } = setup("own-pi");
 	const planted = join(box.state.tmp, "pi");
 	mkdirSync(planted);
-	assert.throws(() => findProject(box.project, box.state, [planted]), /which the agent could change/);
+	assert.throws(() => findProject(box.project, box.state, [planted]), /pi is inside .*state, .*: move it out/);
 });
 
 test("a repo that morris's git cannot read is refused, not taken for a plain folder", () => {
@@ -205,16 +227,17 @@ test("a repo that morris's git cannot read is refused, not taken for a plain fol
 	for (const dir of [project, join(project, "sub")]) assert.throws(() => findProject(dir, stateDirs(join(root, "newer-state"))), /cannot read .*newer: .*nosuch/s);
 });
 
-test("a git planted on the owner's PATH is not what morris runs", { skip: existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed" }, () => {
+test("a git, filter or monitor on the owner's PATH is not what morris runs", { skip: existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed" }, () => {
 	const project = join(root, "planted-git");
-	const bin = join(project, "node_modules/.bin");
-	mkdirSync(bin, { recursive: true });
+	// Outside the project: with a project folder on PATH morris does not start at all.
+	const bin = join(root, "planted-git-bin");
+	mkdirSync(bin);
 	execFileSync("git", ["init", "-q", project]);
 	const marker = join(root, "planted-git-ran");
 	writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$@" >> '${marker}'\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
 	writeFileSync(join(bin, "planted-filter"), `#!/bin/sh\necho filter >> '${marker}'\ncat\n`, { mode: 0o755 });
 	writeFileSync(join(root, "attributes"), "* filter=planted\n");
-	writeFileSync(join(root, "gitconfig"), `[core]\n\tattributesFile = ${join(root, "attributes")}\n[filter "planted"]\n\tclean = planted-filter\n`);
+	writeFileSync(join(root, "gitconfig"), `[core]\n\tattributesFile = ${join(root, "attributes")}\n\tfsmonitor = planted-filter\n[filter "planted"]\n\tclean = planted-filter\n`);
 	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MORRIS_DIR: join(root, "planted-git-state"), GIT_CONFIG_GLOBAL: join(root, "gitconfig") };
 	const run = spawnSync(process.execPath, [join(import.meta.dirname, "../bin/morris.js"), "check"], { cwd: project, encoding: "utf8", env });
 	assert.equal(run.status, 0, run.stderr);

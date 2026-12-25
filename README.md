@@ -35,13 +35,15 @@ morris keeps its own Pi folder, sign-in included, in `~/.morris` and leaves `~/.
 
 At every start morris plants test files outside the project and tries to reach them through Pi's own tools, a symlink, a socket and a child process. Every attempt has to succeed without the box and fail inside it, or Pi does not start.
 
+morris also refuses to start where the agent could plant something that you would run later: in a bare repo, in a repo whose settings include another file, when the hooks folder you set does not exist, or when your `PATH` has a relative entry or a folder in the project, such as `node_modules/.bin`.
+
 What the box does not do:
 
 - What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box, and so is Pi's sign-in: give morris a key of its own that you can revoke.
 - The network is open, local ports included, so a command can send what it has read.
 - The agent writes to your terminal, so its output can set the window title or, in some terminals, the clipboard. It cannot type into it.
-- Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it.
+- Files in the project are the agent's to change, so read the diff before you run them. Git hooks and settings are closed to it, except those of a bare repo kept inside the project, such as a test fixture.
 - `git init`, `git clone`, `git rebase`, `git remote add` and `git push -u` do not work inside, nor do commits in a submodule, because they write to closed parts of `.git`. Tests that create repos fail there, and so does writing a file named `HEAD`.
-- A hard link already in the project that points at an outside file is readable.
+- A hard link already in the project that points at an outside file can be read and written.
 - A project's own Pi settings, extensions and skills are never loaded. Pi may say the project is not trusted and suggest `/trust`: ignore it, saving a choice there closes Pi.
 - `sandbox-exec` is marked deprecated by Apple. The check is what says it still works on your system.
