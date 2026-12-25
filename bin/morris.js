@@ -164,8 +164,9 @@ async function main(args) {
 		throw new Error(`the project's check is \`${found.command}\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);
 	}
 	if (!(await check(box, playbook))) return 1;
-	// Another provider, model or key can be named for one start; Pi then says what is missing.
-	const missingKey = !isCommand(args) && !has(args, "--provider", "--model", "--api-key") && signIn(box, provider);
+	// These can bring a provider of their own; Pi then says what is missing.
+	const otherProvider = has(args, "--provider", "--model", "--models", "--api-key", "-c", "--continue", "-r", "--resume", "--session", "--session-id", "--fork");
+	const missingKey = !isCommand(args) && !otherProvider && !has(args, "--help", "-h", "--version", "-v") && signIn(box, provider);
 	if (args[0] !== "check") {
 		if (missingKey) throw new Error(missingKey);
 		return start(box, args);

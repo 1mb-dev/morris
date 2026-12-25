@@ -169,6 +169,21 @@ describe("a start", { concurrency: 3, skip }, () => {
 		assert.match(errors, /^morris: stdin could not be read \(.*\), so the job did not start$/m);
 	});
 
+	test("a session on another provider goes on without a key for the default one", async () => {
+		const at = setup("other-provider", "true");
+		const { stub, state } = await scripted(at, ["ALPHA", "BETA"]);
+		writeFileSync(join(state.root, "settings.json"), "{}");
+		const go = (...args) => new Promise((resolve) => {
+			const child = spawn(process.execPath, [MORRIS, "--no-mcp", ...args], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, stdio: ["ignore", "pipe", "ignore"], timeout: 120_000 });
+			let out = "";
+			child.stdout.on("data", (data) => (out += data));
+			child.on("close", (code) => resolve([code, out.trim()]));
+		});
+		const answers = [await go("--model", "stub/stub", "--print", "hello"), await go("-c", "--print", "again")];
+		stub.close();
+		assert.deepEqual(answers, [[0, "ALPHA"], [0, "BETA"]]);
+	});
+
 	test("without a key a job stops with the command to sign in", () => {
 		const at = setup("no-key", "true");
 		const { status, stdout, stderr } = morris(at, "--print", "job");
