@@ -9,6 +9,7 @@ import { last, session, setup, skip } from "./helpers/session.js";
 
 const command = (name) => findPlaybook().commands.find((file) => basename(file) === `${name}.md`);
 const open = (...names) => ({ bash: `cat ${names.map((name) => `'${command(name)}'`).join(" ")} > /dev/null` });
+const ONLY_PASSED = /^morris: checked: `true` passed \(.* s\)\n$/;
 const WORK = { bash: "echo x > a.txt" };
 const RECORD = { bash: "mkdir -p todos/forge; echo todos/ > .gitignore; echo stage > todos/forge/x.md" };
 
@@ -25,7 +26,7 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 	test("with its record is left alone", async () => {
 		const run = await session(setup("record", "true"), [open("pb-forge", "pb-review", "pb-preflight"), RECORD, "done"]);
 		assert.equal(run.requests.length, 3);
-		assert.equal(run.errors, "");
+		assert.match(run.errors, ONLY_PASSED);
 	});
 
 	test("names the finders that were not opened, to the owner only, after work was done", async () => {
@@ -79,7 +80,7 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 	test("is not looked for when forge was never opened", async () => {
 		const run = await session(setup("no-forge", "true"), [open("pb-start"), { bash: "echo x > a" }, "done"]);
 		assert.equal(run.requests.length, 3);
-		assert.equal(run.errors, "");
+		assert.match(run.errors, ONLY_PASSED);
 	});
 
 	test("is described by the playbook the way morris expects", () => {
@@ -95,7 +96,7 @@ describe("a resumed session", { skip }, () => {
 		const at = setup("resumed", "true");
 		await session(at, [{ bash: "echo x > a.txt" }, "done"], { id: "s1" });
 		const own = await session(at, ["hello"], { id: "s1" });
-		assert.equal(own.errors, "");
+		assert.equal(own.errors, "morris: not checked: git sees no new change\n");
 		writeFileSync(join(at.project, "mine.txt"), "x");
 		const mixed = await session(at, ["hello"], { id: "s1" });
 		assert.match(mixed.errors, /2 uncommitted change/);

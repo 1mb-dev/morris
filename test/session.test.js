@@ -48,20 +48,19 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		assert.doesNotMatch(run.errors, /^morris: all good|[\u2028\u001b]/m);
 	});
 
-	test("a check fixed in the extra turn ends quietly", async () => {
+	test("a check fixed in the extra turn is not reported as failed", async () => {
 		const at = setup("fixed", "test -f fixed.txt");
 		const run = await session(at, [{ bash: "echo x > a.txt" }, "all done", { bash: "touch fixed.txt" }]);
 		assert.equal(run.requests.length, 4, run.errors);
 		assert.doesNotMatch(run.errors, /not done/);
 	});
 
-	test("a passing check and a clean tree say nothing, and an untouched project is not checked", async () => {
+	test("a passing check costs no extra turn, and an untouched project is not checked", async () => {
 		const passing = await session(setup("passing", "true"), [{ bash: "echo x > a.txt" }]);
 		assert.equal(passing.requests.length, 2);
-		assert.equal(passing.errors, "");
 		const untouched = await session(setup("untouched", "exit 1"), ["just an answer"]);
 		assert.equal(untouched.requests.length, 1);
-		assert.equal(untouched.errors, "");
+		assert.equal(untouched.exit, 0);
 	});
 
 	test("a dirty tree and a missing check are named at the start", async () => {
@@ -110,7 +109,7 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		const at = setup("mktemp", "mktemp > /dev/null");
 		const run = await session(at, [{ bash: 'd=$(mktemp -d) && [ -d "$d" ] && echo DIR; f=$(mktemp -t foo) && [ -f "$f" ] && echo PREFIX; echo mktemp > s.sh; bash s.sh && echo CHILD' }, "ok"]);
 		assert.match(last(run.requests[1]), /DIR.*PREFIX.*CHILD/s);
-		assert.equal(run.errors, "");
+		assert.match(run.errors, /^morris: checked: `mktemp > \/dev\/null` passed \(.* s\)\n$/);
 	});
 
 	test("a pipe that stops reading early is no failure, and the owner's shell need not be bash", async () => {

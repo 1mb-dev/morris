@@ -31,6 +31,10 @@ export default function (pi) {
 	let hasBuilt = false; // they changed since, and the notice has not covered it yet
 	let noticed = ""; // the finders last named to the owner
 	let known; // the project's check as the owner last saw it
+	let vouched; // the text of the check when a verdict last named it, or at the start
+	let verdict; // the last word on this request, held until nothing can follow it
+	let cut = false; // whether the agent's last message stopped at the token limit
+	let blocked = false; // whether the owner was told of a blocked command in this request
 	let running;
 
 	const git = async (...args) => {
@@ -92,9 +96,23 @@ export default function (pi) {
 		return undefined;
 	}
 
-	function say(ctx, text) {
-		if (ctx.hasUI) ctx.ui.notify(text, "warning");
+	function say(ctx, text, type = "warning") {
+		if (ctx.hasUI) ctx.ui.notify(text, type);
 		else console.error(`morris: ${text}`);
+	}
+
+	// Whether the work differs from what the last verdict was about.
+	const moved = (now) => (now === undefined ? touched : now !== settled);
+
+	function giveVerdict(ctx, now) {
+		const given = verdict;
+		verdict = undefined;
+		if (!given || (given.passed && moved(now))) return;
+		if ("check" in given) vouched = given.check;
+		if (given.printOnly && ctx.hasUI) return;
+		say(ctx, given.text, given.passed ? "info" : "warning");
+		// With no screen, a script that started morris has only the exit status to go by.
+		if (given.failed && !ctx.hasUI) process.exitCode = 1;
 	}
 
 	// Pi's own run is over by now, so its Escape no longer reaches anything: listen for it here.
@@ -130,46 +148,73 @@ export default function (pi) {
 		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
 		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
 		known = await findCheck();
+		vouched = known?.text;
 		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	});
 
-	pi.on("agent_settled", async () => {
+	pi.on("agent_settled", async (_event, ctx) => {
 		const now = await fingerprint();
+		giveVerdict(ctx, now);
 		if (now) pi.appendEntry(TREE, now);
 	});
 
 	pi.on("session_shutdown", () => running?.stop());
 
 	// Not before_agent_start, which does not fire for a message queued while the agent works.
-	pi.on("message_start", (event) => {
-		if (event.message.role === "user") handedBack = false;
+	pi.on("message_start", async (event, ctx) => {
+		if (event.message.role !== "user") return;
+		if (verdict) giveVerdict(ctx, await fingerprint());
+		handedBack = false;
+		blocked = false;
+	});
+
+	pi.on("message_end", (event) => {
+		if (event.message.role === "assistant") cut = event.message.stopReason === "length";
 	});
 
 	pi.on("tool_execution_start", () => {
 		touched = true;
 	});
 
-	// Returns what to tell the agent, or nothing.
+	// A tool that ran has a duration, so output that only quotes the gate does not count. The command
+	// is not repeated: it is the agent's text.
+	pi.on("tool_execution_end", (event, ctx) => {
+		if (ctx.hasUI || blocked || !event.isError || event.durationMs !== undefined) return;
+		if (!event.result?.content?.[0]?.text?.startsWith("external-action-gate")) return;
+		blocked = true;
+		say(ctx, "blocked: a command was stopped by the push gate");
+	});
+
+	// Returns what to tell the agent, or sets the verdict.
 	async function checkWork(ctx) {
+		verdict = undefined;
 		const found = await findCheck();
 		if (known && found?.text !== known.text) {
 			say(ctx, `the project's check changed. It was: ${quote(known.text)}. It is now: ${found ? quote(found.text) : "gone"}`);
 		}
 		known = found;
-		if (!found) return undefined;
+		const check = found?.text;
+		if (!found) {
+			verdict = { check, printOnly: true, text: `not checked: ${vouched ? "the project's check is gone" : "no check found"}` };
+			return undefined;
+		}
 
 		const { command } = found;
+		const changed = check !== vouched && "the check itself is new or changed";
+		const began = performance.now();
 		const { ended, code, output } = await run(ctx, command);
-		if (ended === "passed") return undefined;
+		const seconds = Math.round((performance.now() - began) / 1000) || "under 1";
+		if (ended === "passed") {
+			verdict = { check, passed: true, text: `checked: \`${command}\` passed (${seconds} s)${changed ? `, but ${changed}` : ""}` };
+			return undefined;
+		}
 		if (ended === "stopped") {
-			say(ctx, `\`${command}\` was stopped, so nothing backs up "done".`);
+			verdict = { text: `not checked: \`${command}\` was stopped` };
 			return undefined;
 		}
 		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : `failed (exit ${code})`;
 		if (handedBack) {
-			say(ctx, `not done: after one more turn, \`${command}\` still ${why}.`);
-			// With no screen, a script that started morris has only the exit status to go by.
-			if (!ctx.hasUI) process.exitCode = 1;
+			verdict = { check, failed: true, text: `not done: after one more turn, \`${command}\` still ${why}${changed ? `; ${changed}` : ""}` };
 			return undefined;
 		}
 		handedBack = true;
@@ -203,7 +248,7 @@ export default function (pi) {
 		if (event.outcome !== "completed") return undefined;
 		const hand = (customType, content) => ({ entries: [...event.entries, { type: "custom_message", customType, content, display: true }], continue: true });
 		const now = await fingerprint();
-		if (now === undefined ? touched : now !== settled) {
+		if (moved(now)) {
 			forgeWork = true;
 			if (now === undefined || (await projectFiles()) !== built) hasBuilt = true;
 			const failure = await checkWork(ctx);
@@ -211,6 +256,9 @@ export default function (pi) {
 			await settle();
 		}
 		const request = checkForge(ctx);
-		return request && hand(RECORD, request);
+		if (request) return hand(RECORD, request);
+		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the reply was cut off" };
+		verdict ??= { printOnly: true, text: `not checked: ${now === undefined ? "nothing changed" : "git sees no new change"}` };
+		return undefined;
 	});
 }

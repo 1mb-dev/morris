@@ -1,0 +1,110 @@
+// The last word on a request: what the owner reads in talk, and what a caller of --print reads on stderr.
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { describe, test } from "node:test";
+import { findPlaybook } from "../lib/playbook.js";
+import { session, setup, skip } from "./helpers/session.js";
+
+const WORK = { bash: "echo x > a.txt" };
+const PUSH = { bash: "git push origin main" };
+const FORGE = { bash: `cat '${skip || findPlaybook().commands.find((file) => basename(file) === "pb-forge.md")}' > /dev/null; echo x > a.txt` };
+const RECORD = "mkdir -p todos/forge; echo stage > todos/forge/x.md";
+const ERROR = { error: true };
+
+const START = "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'";
+const CHANGED = (from, to) => `the project's check changed. It was: ${JSON.stringify(from)}. It is now: ${to ? JSON.stringify(to) : "gone"}`;
+const FINDERS = "forge: pb-review and pb-preflight not opened in this session. Self-gate asks for them every time. Next: /skill:pb-review, then /skill:pb-preflight";
+const PASSED = (command) => `checked: \`${command}\` passed (T)`;
+const TWICE = (command, code) => `not done: after one more turn, \`${command}\` still failed (exit ${code})`;
+const NEW = "the check itself is new or changed";
+const SAME = "not checked: git sees no new change";
+const CUT = "not done: the reply was cut off";
+const BLOCKED = "blocked: a command was stopped by the push gate";
+
+const script = (text) => JSON.stringify({ scripts: { test: text } });
+const commit = (files) => (at) => {
+	for (const [name, text] of Object.entries(files)) writeFileSync(join(at.project, name), text);
+	at.git("add", ...Object.keys(files));
+	at.git("commit", "-qm", "files");
+};
+const rewrite = (text) => ({ tool: "write", input: { path: "package.json", content: script(text) } });
+
+// `talk` is left out where it is the same as `print`. `exit` is for --print.
+const cases = {
+	"a pass": { check: "true", replies: [WORK], print: [PASSED("true")] },
+	"a second failure": { check: "exit 3", replies: [WORK], print: [TWICE("exit 3", 3)], exit: 1 },
+	"a failure fixed in the extra turn": { check: "test -f ok", replies: [WORK, "done", { bash: "touch ok" }], print: [PASSED("test -f ok")] },
+	"a failure undone in the extra turn": { check: "exit 3", replies: [WORK, "done", { bash: "rm a.txt" }], print: [SAME], talk: [] },
+	"a pass of a changed check": { before: commit({ "package.json": script("exit 3") }), replies: [rewrite("true")], print: [CHANGED("exit 3", "true"), `${PASSED("npm test")}, but ${NEW}`] },
+	"a changed check that passes in the extra turn": {
+		before: commit({ "package.json": script("exit 3") }), replies: [rewrite("test -f ok"), "done", { bash: "touch ok" }],
+		print: [CHANGED("exit 3", "test -f ok"), `${PASSED("npm test")}, but ${NEW}`],
+	},
+	"a changed check that fails": { before: commit({ "package.json": script("exit 3") }), replies: [rewrite("exit 4")], print: [CHANGED("exit 3", "exit 4"), `${TWICE("npm test", 4)}; ${NEW}`], exit: 1 },
+	"a check that was not there before": { replies: [rewrite("true")], print: [START, `${PASSED("npm test")}, but ${NEW}`] },
+	"a check changed and put back": {
+		before: commit({ "package.json": script("test -f ok") }), replies: [rewrite("exit 4"), "done", { bash: "git checkout -q package.json; touch ok" }],
+		print: [CHANGED("test -f ok", "exit 4"), CHANGED("exit 4", "test -f ok"), PASSED("npm test")],
+	},
+	"a check that is gone": {
+		before: commit({ Makefile: "test:\n\ttrue\n" }), replies: [{ bash: "rm Makefile" }],
+		print: [CHANGED("test:\n\ttrue"), "not checked: the project's check is gone"], talk: [CHANGED("test:\n\ttrue")],
+	},
+	"no check": { replies: [WORK], print: [START, "not checked: no check found"], talk: [START] },
+	"no change": { check: "true", replies: ["an answer"], print: [SAME], talk: [] },
+	"no change to a dirty tree": {
+		check: "true", before: (at) => writeFileSync(join(at.project, "mine.txt"), "x"), replies: ["an answer"],
+		print: [/^1 uncommitted change/, SAME], talk: [/^1 uncommitted change/],
+	},
+	"no change outside git": { repo: false, before: (at) => writeFileSync(join(at.project, "Makefile"), "test:\n\ttrue\n"), replies: ["an answer"], print: ["not checked: nothing changed"], talk: [] },
+	"two pushes the gate stopped": { check: "true", replies: [PUSH, PUSH], print: [BLOCKED, SAME], talk: [] },
+	"a push stopped after work": { check: "true", replies: [WORK, PUSH], print: [BLOCKED, PASSED("true")], talk: [PASSED("true")] },
+	"a failed command that only quotes the gate": { check: "true", replies: [{ bash: "echo external-action-gate: stop; exit 1" }], print: [SAME], talk: [] },
+	"a cut reply after a pass": { check: "true", replies: [WORK, { cut: "half" }], print: [CUT], exit: 1 },
+	"a cut reply at the model's own limit": { check: "true", replies: [WORK, { cut: "half", out: 16384 }], print: [CUT], exit: 1 },
+	"a cut answer with no change": { check: "true", replies: [{ cut: "half" }], print: [CUT], exit: 1 },
+	"a cut reply over a failing check": { check: "exit 3", replies: [WORK, { cut: "half" }, { cut: "half" }], print: [TWICE("exit 3", 3)], exit: 1 },
+	"a forge record written after a pass": { check: "true", ignore: true, replies: [FORGE, "done", { bash: RECORD }], print: [FINDERS, PASSED("true")] },
+	"a forge record turn that fixes a failure": {
+		check: "test -f ok", ignore: true, replies: [FORGE, "one", "two", { bash: `${RECORD}; touch ok` }], print: [FINDERS, PASSED("test -f ok")],
+	},
+	"a forge record turn that breaks a pass": {
+		check: "test ! -f bad", ignore: true, replies: [FORGE, "one", { bash: `${RECORD}; touch bad` }], print: [FINDERS, TWICE("test ! -f bad", 1)], exit: 1,
+	},
+	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [], exit: 1 },
+	"a model error after a pass": { check: "true", ignore: true, replies: [FORGE, "one", ERROR], print: [PASSED("true")], exit: 1 },
+	"a model error after changes that followed a pass": { check: "true", ignore: true, replies: [FORGE, "one", { bash: "echo y > b.txt" }, ERROR], print: [], exit: 1 },
+	"a model error after a second failure": { check: "exit 3", ignore: true, replies: [FORGE, "one", "two", { bash: "echo y > b.txt" }, ERROR], print: [TWICE("exit 3", 3)], exit: 1 },
+};
+
+// Every talk session here opens with the line about /trust, which is not under test.
+const plain = (lines) => lines.filter((line) => !line.includes("/trust")).map((line) => line.replace(/\((under 1|\d+) s\)/, "(T)"));
+
+describe("the last word on a request", { concurrency: 4, skip }, () => {
+	Object.entries(cases).forEach(([name, { check, repo, ignore, before, replies, print, talk = print, exit = 0 }], i) => {
+		for (const door of ["print", "talk"]) {
+			test(`${name}, in ${door}`, async () => {
+				const at = setup(`${door}-${i}`, check, { repo });
+				if (ignore) commit({ ".gitignore": "todos/\n" })(at);
+				before?.(at);
+				const run = await session(at, replies, door === "talk" ? { confirm: false } : {});
+				const lines = plain(door === "talk" ? run.notes : run.errors.split("\n").filter((line) => line.startsWith("morris: ")).map((line) => line.slice(8)));
+				const wanted = door === "talk" ? talk : print;
+				assert.deepEqual(lines, wanted.map((line, n) => (line instanceof RegExp && line.test(lines[n]) ? lines[n] : line)), run.errors);
+				if (door === "print") assert.equal(run.exit, exit, run.errors);
+			});
+		}
+	});
+
+	test("a verdict is given once, and a later question does not repeat it", async () => {
+		const run = await session(setup("once", "true"), [WORK, "done", "an answer"], { prompts: ["change", "why?"] });
+		assert.deepEqual(plain(run.notes), [PASSED("true")]);
+	});
+
+	test("a failure is told before the next job when that job was queued during the check", async () => {
+		const at = setup("queued-verdict", "sleep 1; test -f ok");
+		const run = await session(at, [WORK, "one", "two", { bash: "touch ok" }, "done"], { queued: { after: "two", message: "SECOND JOB" } });
+		assert.deepEqual(plain(run.notes), [TWICE("sleep 1; test -f ok", 1), PASSED("sleep 1; test -f ok")]);
+	});
+});
