@@ -9,10 +9,32 @@ import { checkBox } from "../lib/check.js";
 import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
 import { writeSetup } from "../lib/setup.js";
 
-const USAGE = `Usage: morris [Pi arguments]   check the box and the playbook, then start Pi in this project
+const USAGE = `Usage: morris                  check the box and the playbook, then talk
+       morris -c               go on with the last session here
+       morris --print "job"    one job, no questions: the answer on stdout, the verdict on stderr
        morris check            only check: plant test files, prove the box keeps them out,
                                prove Pi loads the playbook and its push gate
-       morris budget           count the tokens sent before your first message`;
+       morris budget           count the tokens sent before your first message
+
+Other arguments go to Pi. To choose the project's check: git config morris.check '<command>'`;
+
+// Pi's own flags that undo what morris has just checked.
+const OFF = {
+	"turns off the project's check and the push gate": ["--no-extensions", "-ne"],
+	"turns off the playbook's commands": ["--no-skills", "-ns"],
+	"turns off the playbook's rules": ["--no-context-files", "-nc"],
+	"loads the project's own Pi settings and extensions, which can turn off the check": ["--approve", "-a"],
+	"leaves morris's own Pi folder, and the check and the push gate with it": ["--agent-dir"],
+};
+
+function refuse(args) {
+	const end = args.indexOf("--");
+	const flags = end < 0 ? args : args.slice(0, end);
+	for (const [effect, names] of Object.entries(OFF)) {
+		const flag = names.find((name) => flags.includes(name));
+		if (flag) throw new Error(`${flag} ${effect}: leave it out`);
+	}
+}
 
 async function check(box, playbook) {
 	const problems = (await Promise.all([checkBox(box), checkPlaybook(box, playbook)])).flat();
@@ -21,14 +43,16 @@ async function check(box, playbook) {
 }
 
 function start(box, args) {
-	const [command, all] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
-	const child = spawn(command, all, { cwd: process.cwd(), env: boxEnv(box), stdio: "inherit" });
+	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
+	const child = spawn(program, all, { cwd: process.cwd(), env: boxEnv(box), stdio: "inherit" });
 	// The terminal sends Ctrl+C to both; Pi decides what it means.
 	process.on("SIGINT", () => {});
 	for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
-		child.on("close", (code, signal) => resolve(code ?? 128 + constants.signals[signal]));
+		child.on("close", (code, signal) => {
+			resolve(code ?? 128 + constants.signals[signal]);
+		});
 	});
 }
 
@@ -43,10 +67,11 @@ async function budget(box, playbook) {
 }
 
 async function main(args) {
-	if (["-h", "--help"].includes(args[0])) {
+	if (["help", "-h", "--help"].includes(args[0])) {
 		console.log(USAGE);
 		return 0;
 	}
+	refuse(args);
 	const state = stateDirs();
 	const playbook = findPlaybook();
 	const pi = findPi();
