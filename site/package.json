@@ -1,0 +1,8 @@
+{
+  "name": "can-this-step-fail",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
