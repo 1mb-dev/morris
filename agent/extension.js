@@ -213,7 +213,9 @@ export default function (pi) {
 		}
 		known = found;
 		if (!found) {
-			verdict = { printOnly: true, text: `not checked: ${vouched ? "the project's check is gone" : "no check found"}` };
+			verdict = handedBack
+				? { failed: true, text: "not done: the project's check did not pass, and now it is gone" }
+				: { printOnly: true, text: `not checked: ${vouched ? "the project's check is gone" : "no check found"}` };
 			return undefined;
 		}
 
@@ -282,14 +284,15 @@ export default function (pi) {
 			if (failure) return hand("morris-check", failure);
 			await settle();
 		}
+		// A reply that was cut cannot be given again, which is what the request asks for.
 		let request;
 		try {
-			request = checkForge(ctx);
+			request = !cut && checkForge(ctx);
 		} catch (error) {
 			say(ctx, `forge: the record could not be looked for: ${JSON.stringify(error.message)}`);
 		}
 		if (request) return hand(RECORD, request);
-		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the reply was cut off" };
+		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the agent's reply was cut off" };
 		verdict ??= { printOnly: true, text: `not checked: ${now === undefined ? "nothing changed" : "git sees no new change"}` };
 		return undefined;
 	}

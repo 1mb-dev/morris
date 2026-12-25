@@ -19,7 +19,7 @@ const PASSED = (command) => `checked: \`${command}\` passed (T)`;
 const TWICE = (command, code) => `not done: after one more turn, \`${command}\` still failed (exit ${code})`;
 const NEW = "the check itself is new or changed";
 const SAME = "not checked: git sees no new change";
-const CUT = "not done: the reply was cut off";
+const CUT = "not done: the agent's reply was cut off";
 const BLOCKED = "blocked: a command was stopped by the push gate";
 
 const script = (text) => JSON.stringify({ scripts: { test: text } });
@@ -78,6 +78,11 @@ const cases = {
 	"a forge record that cannot be read": {
 		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s nowhere todos/done/forge-x.md` }],
 		print: [/^forge: the record could not be looked for: "ENOENT/, PASSED("true")],
+	},
+	"a cut reply before the forge record was asked for": { check: "true", ignore: true, replies: [FORGE, { cut: "half" }, { bash: RECORD }], print: [CUT], exit: 1 },
+	"a failing check that is then removed": {
+		before: commit({ Makefile: "test:\n\texit 3\n" }), replies: [WORK, "done", { bash: "rm Makefile" }],
+		print: [CHANGED("test:\n\texit 3"), "not done: the project's check did not pass, and now it is gone"], exit: 1,
 	},
 	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [], exit: 1 },
 	"a model error after a pass": { check: "true", ignore: true, replies: [FORGE, "one", ERROR], print: [PASSED("true")], exit: 1 },
