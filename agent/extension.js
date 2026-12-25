@@ -123,7 +123,7 @@ export default function (pi) {
 		let given = verdict;
 		verdict = undefined;
 		if (!given) return;
-		if (given.passed && moved(await fingerprint())) given = { text: "not checked: files changed after the check passed" };
+		if (given.passed && moved(await fingerprint())) given = { text: "not checked: files may have changed after the check passed" };
 		if (given.check) vouch(given.check);
 		if (given.printOnly && ctx.hasUI) return;
 		say(ctx, given.text, given.passed && !given.changed ? "info" : "warning");
