@@ -61,14 +61,21 @@ function start(box, args) {
 	const piped = !process.stdin.isTTY && !isCommand(args) && !isRpc(args);
 	const child = spawn(program, rest, { cwd: box.cwd ?? process.cwd(), env: boxEnv(box), stdio: [piped ? "pipe" : "inherit", "inherit", "inherit"] });
 	const fed = !piped || feed(child);
+	const talk = talks(args); // asked now: once the terminal has gone, opening it would never return
+	let ended = false;
 	// The terminal sends Ctrl+C to both; Pi decides what it means.
 	process.on("SIGINT", () => {});
-	for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+	for (const signal of ["SIGTERM", "SIGHUP"]) {
+		process.on(signal, () => {
+			ended = true;
+			child.kill(signal);
+		});
+	}
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
 		child.on("close", async (code, signal) => {
 			if (piped) process.stdin.destroy(); // still open, it would keep morris running
-			if (talks(args) && readdirSync(box.state.sessions).some((name) => name.endsWith(".jsonl"))) console.log(`To go on in the box: ${command()} -c`);
+			if (talk && !ended && readdirSync(box.state.sessions).some((name) => name.endsWith(".jsonl"))) console.log(`To go on in the box: ${command()} -c`);
 			resolve((await fed) ? code ?? 128 + constants.signals[signal] : 1);
 		});
 	});

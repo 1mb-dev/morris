@@ -174,6 +174,24 @@ describe("a start", { concurrency: 3, skip }, () => {
 		assert.match(run(at, ["check"]).stdout, /^signed in to deepseek$/m);
 	});
 
+	test("morris ends with the terminal it was started in", async () => {
+		const at = setup("hangup", "true");
+		const { stub, state } = await scripted(at, ["ALPHA"]);
+		const script = `set timeout 40\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nputs "PID [exp_pid] "\nexpect ALPHA\nsleep 1\nclose\n`;
+		const { stdout } = await new Promise((resolve) => {
+			const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
+			let out = "";
+			child.stdout.on("data", (data) => (out += data));
+			child.on("close", () => resolve({ stdout: out }));
+		});
+		const pid = Number(stdout.match(/PID (\d+)/)[1]);
+		const alive = () => spawnSync("/bin/ps", ["-p", String(pid)]).status === 0;
+		for (let i = 0; i < 50 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 200));
+		const left = alive();
+		if (left) process.kill(pid, "SIGKILL");
+		stub.close();
+		assert.equal(left, false);
+	});
 
 	test("/reload does not load an extension that the agent wrote", async () => {
 		// Outside the home, where Pi finds nothing that asks for trust.
