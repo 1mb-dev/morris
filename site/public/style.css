@@ -88,6 +88,18 @@ h1 {
   letter-spacing: -0.02em;
 }
 
+h2 {
+  margin: 0;
+  font-size: clamp(1.25rem, 4vw, 1.5rem);
+  line-height: 1.25;
+}
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 p {
   margin: 0;
 }
@@ -190,7 +202,7 @@ fieldset {
   border-radius: var(--radius);
 }
 
-.answer h2 {
+.answer-title {
   margin: 0 0 var(--space-3);
   color: var(--muted);
   font-size: 0.875rem;
@@ -256,11 +268,29 @@ a {
   color: var(--focus);
 }
 
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
 .page-link {
   display: inline-flex;
   align-items: center;
   min-height: var(--target);
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-2);
+}
+
+.test-list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.test-list li {
+  overflow-wrap: anywhere;
 }
 
 :focus-visible {

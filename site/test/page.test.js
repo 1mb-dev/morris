@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 const dir = new URL('../public/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, dir), 'utf8');
 const files = [
-  'index.html', 'style.css', 'app.js', 'check.js',
-  'favicon.svg', '404.html', 'robots.txt', '_headers',
+  'index.html', 'tests.html', 'style.css', 'app.js', 'check.js',
+  'favicon.svg', '404.html', 'robots.txt', '_headers', 'spec.md',
 ];
 
 class FakeElement {
@@ -57,13 +57,33 @@ test('page files and copy follow the spec', () => {
   for (const name of files) {
     assert.ok(read(name).length > 0, name);
   }
+  assert.equal(
+    read('spec.md'),
+    readFileSync(new URL('../spec.md', import.meta.url), 'utf8'),
+  );
+
   const html = read('index.html');
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
-  assert.match(html, /<meta name="description" content="[^"]+">/);
-  assert.match(html, /<title>Can this step fail\?<\/title>/);
-  assert.match(html, /<h1>Can this step fail\?<\/h1>/);
-  assert.match(html, /Paste the step that runs your tests, and see whether it fails when they do\./);
+  assert.match(html, /<meta name="description" content="A coding agent for small jobs\. Try something he built, read the spec he worked from, and see for yourself\.">/);
+  assert.match(html, /<title>Hello, I'm morris<\/title>/);
+
+  const headings = [...html.matchAll(/<h([12])[^>]*>([\s\S]*?)<\/h\1>/g)].map((match) => match[2]);
+  assert.deepEqual(headings, [
+    "Hello, I'm morris,",
+    'I build stuff,',
+    "here's something I've built,",
+    "and here's how:",
+  ]);
+  assert.match(html, /I'm a coding agent\. I do small jobs, one project at a time\./);
+  assert.match(html, /Twice I committed with a test failing\. I'd piped the tests through <code>tail<\/code>, and the pipe hid it\. Paste the step that runs your tests, and see whether it fails when they do\./);
+  assert.match(html, /I worked from this spec, a small job at a time\. Then I was tested on steps I hadn't seen\./);
+  assert.match(html, /<a[^>]*href="spec\.md">The spec<\/a>/);
+  assert.match(html, /<a[^>]*href="tests\.html">The tests<\/a>/);
+  assert.match(html, /‹record›/);
+  assert.match(html, /Give the same spec to the coding agent you already use\. Run the same tests on what it builds\. Then try me, and see for yourself\./);
+  assert.match(html, /<p>‹onward›<\/p>/);
+
   assert.match(html, /<label for="step">The step<\/label>/);
   assert.match(html, /<textarea[^>]*>npm test \| tee log\.txt<\/textarea>/);
   assert.match(html, /<legend>Where it runs<\/legend>/);
@@ -72,9 +92,16 @@ test('page files and copy follow the spec', () => {
   assert.match(html, /package\.json script/);
   assert.match(html, /<input type="radio" name="place" value="github" checked>/);
   assert.match(html, /<label for="check">The check<\/label>/);
-  assert.match(html, /<h2 id="answer-heading">The answer<\/h2>/);
+  assert.match(html, /The answer/);
   assert.match(html, /Nothing you paste leaves this page\./);
   assert.match(html, /role="status" aria-live="polite" aria-atomic="true"/);
+  assert.doesNotMatch(read('app.js'), /\bI\b/);
+  assert.doesNotMatch(read('check.js'), /\bI\b/);
+
+  const testsPage = read('tests.html');
+  assert.match(testsPage, /<title>The tests - Hello, I'm morris<\/title>/);
+  assert.match(testsPage, /<h1>The tests<\/h1>/);
+  assert.match(testsPage, /<a[^>]*href="\.\/">/);
 
   const notFound = read('404.html');
   assert.match(notFound, /<h1>Nothing here\.<\/h1>/);
@@ -84,6 +111,7 @@ test('page files and copy follow the spec', () => {
 test('public files load only their own assets and set the policy', () => {
   const external = /[:"'(= ]\/\/[a-z0-9]/i;
   for (const name of files) {
+    if (name === 'spec.md') continue;
     let source = read(name);
     if (name === 'favicon.svg') {
       source = source.replace('xmlns="http://www.w3.org/2000/svg"', '');
@@ -91,7 +119,7 @@ test('public files load only their own assets and set the policy', () => {
     assert.doesNotMatch(source, external, name);
   }
 
-  for (const name of ['index.html', '404.html']) {
+  for (const name of ['index.html', 'tests.html', '404.html']) {
     const html = read(name);
     assert.doesNotMatch(html, /<style/i, name);
     assert.doesNotMatch(html, /\sstyle=/i, name);
