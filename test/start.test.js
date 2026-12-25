@@ -1,9 +1,10 @@
 // What the launcher says and refuses, run as the owner would.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { constants, copyFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
+import { findCheck } from "../agent/find-check.js";
 import { findPi, stateDirs } from "../lib/box.js";
 import { findPlaybook } from "../lib/playbook.js";
 import { EXTENSION, writeSetup } from "../lib/setup.js";
@@ -136,6 +137,19 @@ describe("a start", { concurrency: 3, skip }, () => {
 		});
 	}
 
+	test("a check is read only from a plain file in the project", () => {
+		const at = setup("odd-files");
+		const manifest = join(at.project, "package.json");
+		spawnSync("/usr/bin/mkfifo", [manifest]);
+		assert.throws(() => findCheck(at.project), /package\.json is no plain file inside the project/);
+		assert.equal(findCheck(at.project, "true").command, "true");
+		rmSync(manifest);
+		writeFileSync(join(at.base, "Makefile"), "check:\n\ttrue\n");
+		symlinkSync(join(at.base, "Makefile"), join(at.project, "Makefile"));
+		const { status, stderr } = morris(at, "check");
+		assert.equal(status, 1);
+		assert.match(stderr, /^morris: .*Makefile is no plain file inside the project.*git config morris\.check/);
+	});
 	test("leaving a talk names the way back into the box, last", async () => {
 		const at = setup("leaving", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);

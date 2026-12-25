@@ -78,7 +78,7 @@ const cases = {
 	},
 	"a link to itself left by the agent": { check: "exit 3", replies: [{ bash: "ln -s loop loop; echo x > a.txt" }], print: [TWICE("exit 3", 3)], exit: 1 },
 	"a link to itself left by the check": { check: "test -f n && ln -s loop loop; touch n; exit 3", replies: [WORK], print: [TWICE("test -f n && ln -s loop loop; touch n; exit 3", 3)], exit: 1 },
-	"a check that cannot be read": { before: commit({ Makefile: "test:\n\ttrue\n" }), replies: [{ bash: "rm Makefile; mkdir Makefile; touch Makefile/x" }], print: [/^not done: the check could not be run: "EISDIR/], exit: 1 },
+	"a check that cannot be read": { before: commit({ Makefile: "test:\n\ttrue\n" }), replies: [{ bash: "rm Makefile; mkdir Makefile; touch Makefile/x" }], print: [/^not done: the check could not be run: ".*Makefile is no plain file inside the project/], exit: 1 },
 	"a dead link where a forge record would be": {
 		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s nowhere todos/done/forge-x.md` }, "one", { bash: RECORD }],
 		print: [FINDERS, PASSED("true")],
