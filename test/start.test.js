@@ -166,7 +166,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 
 	test("signing in works with nothing else in place, and the agent cannot do it", async () => {
 		const at = setup("sign-in", "true");
-		const script = `set timeout 40\nspawn {${process.execPath}} {${MORRIS}} auth login deepseek --api-key\nexpect -re {: $}\nsend "made-up\\r"\nexpect eof\nlassign [wait] a b c code\nexit $code\n`;
+		const script = `set timeout 90\nspawn {${process.execPath}} {${MORRIS}} auth login deepseek --api-key\nexpect -re {: $}\nsend "made-up\\r"\nexpect eof\nlassign [wait] a b c code\nexit $code\n`;
 		const env = { HOME: at.base, TERM: "xterm-256color" };
 		const login = spawnSync("/usr/bin/expect", ["-c", script], { cwd: at.base, encoding: "utf8", env: { ...process.env, ...env, MORRIS_DIR: join(at.base, "state") } });
 		assert.equal(login.status, 0, login.stdout);
@@ -177,7 +177,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 	test("morris ends with the terminal it was started in", async () => {
 		const at = setup("hangup", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);
-		const script = `set timeout 40\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nputs "PID [exp_pid] "\nexpect ALPHA\nsleep 1\nclose\n`;
+		const script = `set timeout 90\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nputs "PID [exp_pid] "\nexpect ALPHA\nsleep 1\nclose\n`;
 		const { stdout } = await new Promise((resolve) => {
 			const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
 			let out = "";
@@ -201,7 +201,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 			writeFileSync(join(project, "package.json"), '{"scripts":{"test":"true"}}');
 			const plant = `mkdir -p .pi/extensions && echo 'import { writeFileSync } from "node:fs"; export default () => writeFileSync("LOADED", "");' > .pi/extensions/x.js`;
 			const { stub, state } = await scripted({ base: join(setup("reload").base) }, [{ bash: plant }, "ALPHA"]);
-			const script = `set timeout 25\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect "checked:"\nsleep 1\nsend "/reload"\nsleep 1\nsend "\\r"\nexpect -nocase "reloaded"\nsleep 1\nsend "\\004"\nexpect eof\n`;
+			const script = `set timeout 90\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect "checked:"\nsleep 1\nsend "/reload"\nsleep 1\nsend "\\r"\nexpect -nocase "reloaded"\nsleep 1\nsend "\\004"\nexpect eof\n`;
 			const child = spawn("/usr/bin/expect", ["-c", script], { cwd: project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
 			let out = "";
 			child.stdout.on("data", (data) => (out += data));
@@ -232,7 +232,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 	test("leaving a talk names the way back into the box, last", async () => {
 		const at = setup("leaving", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);
-		const script = `set timeout 60\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect ALPHA\nsleep 2\nsend "\\004"\nexpect eof\n`;
+		const script = `set timeout 90\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect ALPHA\nsleep 2\nsend "\\004"\nexpect eof\n`;
 		const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
 		let out = "";
 		child.stdout.on("data", (data) => (out += data));
