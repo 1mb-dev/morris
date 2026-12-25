@@ -59,6 +59,7 @@ test("the environment carries no inherited secrets", () => {
 test("a morris in a folder that would split PATH does not start", () => {
 	const copy = join(root, "co:lon");
 	for (const part of ["agent", "bin", "lib", "package.json"]) cpSync(join(import.meta.dirname, "..", part), join(copy, part), { recursive: true });
+	symlinkSync(box.pi.modules, join(copy, "node_modules"));
 	const { status, stderr } = spawnSync(process.execPath, [join(copy, "bin/morris.js"), "check"], { cwd: project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(root, "colon-state") } });
 	assert.match(stderr, /cannot run from a folder with ":"/);
 	assert.equal(status, 1);
@@ -105,4 +106,23 @@ test("only tracked files that are real files are opened", () => {
 	execFileSync("git", ["init", "-q", repo]);
 	execFileSync("git", ["-C", repo, "add", "cmd.md", "sly.md"]);
 	assert.deepEqual(trackedFiles(repo), [join(repo, "cmd.md")]);
+});
+
+test("Pi is morris's own copy, in the version named in package.json", () => {
+	const own = join(root, "own");
+	const pi = join(own, "node_modules/@earendil-works/pi-coding-agent");
+	assert.throws(() => findPi(own), /Pi 1\.11\.0, which comes with morris, is missing from .*: install morris again/);
+	mkdirSync(pi, { recursive: true });
+	writeFileSync(join(pi, "package.json"), JSON.stringify({ version: "9.9.9", bin: { pi: "cli.js" } }));
+	assert.throws(() => findPi(join(own, "lib/node_modules/morris")), /is Pi 9\.9\.9, and morris needs 1\.11\.0/);
+	assert.equal(box.pi.version, "1.11.0");
+	assert.equal(box.pi.modules, realpathSync(join(import.meta.dirname, "../node_modules")));
+});
+
+test("the box can read what Pi loads, and the rest of the folder morris is in stays closed", () => {
+	const beside = dirname(box.pi.modules);
+	assert.equal(inBox("/bin/ls", box.pi.modules).status, 0);
+	assert.notEqual(inBox("/bin/ls", beside).status, 0);
+	assert.notEqual(inBox("/bin/cat", join(beside, "package.json")).status, 0);
+	assert.notEqual(inBox("/usr/bin/touch", join(box.pi.modules, "planted")).status, 0);
 });

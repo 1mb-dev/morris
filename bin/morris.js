@@ -81,7 +81,7 @@ async function main(args) {
 	const state = stateDirs();
 	const playbook = findPlaybook();
 	const pi = findPi();
-	const project = findProject(process.cwd(), state, [...playbook.trusted, pi.root]);
+	const project = findProject(process.cwd(), state, [...playbook.trusted, pi.modules]);
 	const box = { state: stateDirs(state.root, project), project, pi, readFiles: playbook.readFiles };
 	writeSetup(state, playbook);
 	if (args[0] === "budget") return budget(box, playbook);

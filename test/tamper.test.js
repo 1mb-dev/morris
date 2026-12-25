@@ -89,7 +89,7 @@ test("the programs morris trusts cannot be opened as the project", () => {
 	assert.throws(() => findProject(repo, box.state, [repo]), /morris relies on/);
 	const own = dirname(dirname(fileURLToPath(import.meta.url)));
 	assert.throws(() => findProject(own, box.state), /morris relies on/);
-	assert.throws(() => findProject(pi.root, box.state, [pi.root]), /morris relies on/);
+	assert.throws(() => findProject(pi.root, box.state, [pi.modules]), /morris relies on/);
 });
 
 test("an owner's compaction setting is added to morris's, and a broken file is named", () => {

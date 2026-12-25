@@ -1,3 +1,4 @@
+node_modules/
 todos/
 .DS_Store
 .env

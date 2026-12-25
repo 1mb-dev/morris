@@ -4,8 +4,26 @@
   "private": true,
   "description": "The engineering playbook in a small context, on the Pi coding agent, boxed to one project",
   "type": "module",
-  "bin": { "morris": "bin/morris.js" },
-  "scripts": { "test": "node --test test/*.test.js" },
-  "engines": { "node": ">=22.19.0" },
-  "os": ["darwin"]
+  "bin": {
+    "morris": "bin/morris.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "agent",
+    "docs",
+    "npm-shrinkwrap.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.11.0"
+  },
+  "os": [
+    "darwin"
+  ]
 }
