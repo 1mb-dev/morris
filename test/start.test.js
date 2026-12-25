@@ -83,7 +83,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 
 	test("check says whether the model can be used", async () => {
 		const at = setup("signed-in", "true");
-		assert.match(morris(at, "check").stdout, /^not signed in to deepseek\./m);
+		for (const more of [[], ["-c"], ["--help"]]) assert.match(morris(at, "check", ...more).stdout, /^not signed in to deepseek\./m);
 		const { stub } = await scripted(at, []);
 		stub.close();
 		assert.match(morris(at, "check").stdout, /^signed in to stub$/m);
@@ -101,8 +101,10 @@ describe("a start", { concurrency: 3, skip }, () => {
 		const { status, stderr } = check();
 		assert.equal(status, 1);
 		assert.match(stderr, /the box cannot read the npm that came with .*: brew install node/);
-		at.git("config", "morris.check", "npm run lint");
-		assert.match(check().stderr, /check is `npm run lint`, and the box cannot read the npm/);
+		for (const command of ["npm run lint", "(npm)", "npm;x", 'sh -c "npm test"']) {
+			at.git("config", "morris.check", command);
+			assert.ok(check().stderr.includes(`check is \`${command}\`, and the box cannot read the npm`), command);
+		}
 		at.git("config", "morris.check", "true || ./npm-lint.sh");
 		assert.doesNotMatch(check().stderr, /cannot read the npm/);
 	});

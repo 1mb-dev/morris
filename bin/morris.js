@@ -108,10 +108,10 @@ function feed(child) {
 // Empty if the provider can be used.
 function signIn(box, provider) {
 	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, "auth", "check", "--provider", provider]);
-	const { status, stdout, stderr } = spawnSync(program, all, { cwd: box.state.tmp, env: boxEnv(box), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+	const { status, stdout, stderr, error } = spawnSync(program, all, { cwd: box.state.tmp, env: boxEnv(box), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
 	if (status === 0) return "";
-	if (status === null) return `the sign-in to ${provider} could not be checked in 30 seconds. If no other morris is running, remove ${join(box.state.agent, "auth.json.lock")}`;
-	if (status !== 1) return `the sign-in to ${provider} could not be checked, look at ${join(box.state.agent, "models.json")}: ${(stderr || stdout).trim().split("\n")[0]}`;
+	if (error?.code === "ETIMEDOUT") return `the sign-in to ${provider} could not be checked in 30 seconds. If no other morris is running, remove ${join(box.state.agent, "auth.json.lock")}`;
+	if (status !== 1) return `the sign-in to ${provider} could not be checked, look at ${join(box.state.agent, "models.json")}: ${(error?.message || stderr || stdout).trim().split("\n")[0]}`;
 	return `not signed in to ${provider}. You need an API key of your own: ${command()} auth login ${provider} --api-key`;
 }
 
@@ -161,13 +161,14 @@ async function main(args) {
 	const provider = settings.defaultProvider;
 	writeSetup(state, playbook);
 	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
-	if (/(^|[\s;&|(])np[mx](\s|$)/.test(found?.command) && !npmWorks(box)) {
+	if (/(^|[\s;&|("'`])np[mx](?=$|[\s;&|)"'`])/.test(found?.command) && !npmWorks(box)) {
 		throw new Error(`the project's check is \`${found.command}\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);
 	}
 	if (!(await check(box, playbook))) return 1;
 	// These can bring a provider of their own; Pi then says what is missing.
 	const otherProvider = has(args, "--provider", "--model", "--models", "--api-key", "-c", "--continue", "-r", "--resume", "--session", "--session-id", "--fork");
-	const missingKey = !isCommand(args) && !otherProvider && !has(args, "--help", "-h", "--version", "-v") && signIn(box, provider);
+	const asked = args[0] === "check" || (!isCommand(args) && !otherProvider && !has(args, "--help", "-h", "--version", "-v"));
+	const missingKey = asked && signIn(box, provider);
 	if (args[0] !== "check") {
 		if (missingKey) throw new Error(missingKey);
 		return start(box, args);
