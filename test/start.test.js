@@ -24,14 +24,14 @@ async function scripted(at, replies) {
 	return { stub, state };
 }
 
-test("flags that undo what was just checked are refused, and only as flags", () => {
+test("flags that undo what was just checked are refused, also after a -- that another flag takes", () => {
 	const at = setup("flags");
 	for (const flag of ["--no-extensions", "-ne", "--no-skills", "-ns", "--no-context-files", "-nc", "--approve", "-a", "--agent-dir"]) {
 		const { status, stdout, stderr } = morris(at, "--print", "job", flag);
 		assert.deepEqual([status, stdout], [1, ""], flag);
 		assert.match(stderr, new RegExp(`^morris: ${flag} .*: leave it out\n$`));
 	}
-	assert.equal(morris(at, "--version", "--", "-ne").status, 0);
+	assert.match(morris(at, "--name", "--", "-ne", "--print", "job").stderr, /^morris: -ne /);
 });
 
 test("help is not a job for the model", () => {

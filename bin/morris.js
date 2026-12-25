@@ -30,11 +30,10 @@ const OFF = {
 	"leaves morris's own Pi folder, and the check and the push gate with it": ["--agent-dir"],
 };
 
+// Past a "--" too: Pi lets a flag take "--" as its value and reads on.
 function refuse(args) {
-	const end = args.indexOf("--");
-	const flags = end < 0 ? args : args.slice(0, end);
 	for (const [effect, names] of Object.entries(OFF)) {
-		const flag = names.find((name) => flags.includes(name));
+		const flag = names.find((name) => args.includes(name));
 		if (flag) throw new Error(`${flag} ${effect}: leave it out`);
 	}
 }
