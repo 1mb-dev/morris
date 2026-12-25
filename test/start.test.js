@@ -137,7 +137,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 			stub.close();
 			if (!seen) {
 				assert.deepEqual([code, out, stub.requests.length], [1, "", 0], errors);
-				assert.match(errors, /^morris: stdin is open and nothing came in for 5 seconds, so the job did not start\. .*<\/dev\/null$/m);
+				assert.match(errors, /^morris: stdin is open and nothing came in for 5 seconds, so the job did not start\. .*<\/dev\/null\. .*<file$/m);
 				return;
 			}
 			assert.deepEqual([code, out.trim()], [0, "ALPHA"], errors);
@@ -155,6 +155,18 @@ describe("a start", { concurrency: 3, skip }, () => {
 		child.stdin.end();
 		await new Promise((resolve) => child.on("close", resolve));
 		stub.close();
+	});
+
+	test("a job whose stdin cannot be read is stopped", async () => {
+		const at = setup("stdin-unreadable", "true");
+		const { stub, state } = await scripted(at, ["ALPHA"]);
+		const child = spawn("/bin/sh", ["-c", `exec "$0" "$@" 0>'${join(at.base, "out")}'`, process.execPath, MORRIS, "--no-mcp", "--print", "hello"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
+		let errors = "";
+		child.stderr.on("data", (data) => (errors += data));
+		const code = await new Promise((resolve) => child.on("close", resolve));
+		stub.close();
+		assert.deepEqual([code, stub.requests.length], [1, 0], errors);
+		assert.match(errors, /^morris: stdin could not be read \(.*\), so the job did not start$/m);
 	});
 
 	test("without a key a job stops with the command to sign in", () => {

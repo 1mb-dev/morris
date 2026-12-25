@@ -85,20 +85,20 @@ function start(box, args) {
 function feed(child) {
 	return new Promise((resolve) => {
 		const wait = setTimeout(() => {
-			console.error(`morris: stdin is open and nothing came in for ${STDIN_MS / 1000} seconds, so the job did not start. If it needs no input, add </dev/null`);
+			stop(`stdin is open and nothing came in for ${STDIN_MS / 1000} seconds`, ". With no input to give, add </dev/null. If the input takes longer, save it to a file first and add <file");
+		}, STDIN_MS);
+		const stop = (why, next = "") => {
+			clearTimeout(wait);
+			console.error(`morris: ${why}, so the job did not start${next}`);
 			child.kill();
 			resolve(false);
-		}, STDIN_MS);
+		};
 		const go = () => {
 			clearTimeout(wait);
 			resolve(true);
 		};
 		for (const event of ["data", "end"]) process.stdin.once(event, go);
-		process.stdin.once("error", (error) => {
-			go();
-			console.error(`morris: stdin could not be read: ${error.message}`);
-			child.stdin.end();
-		});
+		process.stdin.once("error", (error) => stop(`stdin could not be read (${error.message})`));
 		child.stdin.on("error", () => {}); // Pi may end before it has read everything
 		child.on("close", go);
 		process.stdin.pipe(child.stdin);
