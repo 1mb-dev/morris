@@ -1,7 +1,7 @@
-// install.sh in a made-up home, from a local clone, with a stand-in for npm.
+// install.sh in a made-up home, from a local clone, with stand-ins for npm and the playbook.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -27,9 +27,23 @@ function setup(npm = `[ "$1" = ci ] && ln -s '${ROOT}/node_modules' node_modules
 		git("commit", "-qm", version);
 	};
 	release("0.0.1");
-	const install = (env = {}, input = readFileSync(SCRIPT)) => spawnSync("/bin/sh", { input, encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, MORRIS_REPO: `file://${repo}`, ...env } });
+	const playbook = join(base, "playbook");
+	for (const dir of ["commands/core", "hooks", "scripts"]) mkdirSync(join(playbook, dir), { recursive: true });
+	for (const file of ["commands/core/pb-x.md", "hooks/pi-gate.js", "hooks/external-action-gate.sh"]) writeFileSync(join(playbook, file), "");
+	writeFileSync(join(playbook, "scripts/install.sh"), `#!/bin/sh
+[ "$1 $2" = "--target agents" ] || exit 2
+mkdir -p "$HOME/.agents/skills/pb-x"
+echo "Playbook command file: $(cd "$(dirname "$0")/.." && pwd -P)/commands/core/pb-x.md" > "$HOME/.agents/skills/pb-x/SKILL.md"
+echo "  Skipped: /somewhere/pb-y (not made by this installer; move it aside to install)"
+echo "  Skipped: 1"
+`, { mode: 0o755 });
+	const playbookGit = (...args) => assert.equal(spawnSync("git", ["-C", playbook, "-c", "user.name=t", "-c", "user.email=t@t", ...args]).status, 0, args.join(" "));
+	spawnSync("git", ["init", "-q", playbook]);
+	playbookGit("add", "commands", "hooks", "scripts");
+	playbookGit("commit", "-qm", "one");
+	const install = (env = {}, input = readFileSync(SCRIPT)) => spawnSync("/bin/sh", { input, encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, MORRIS_REPO: `file://${repo}`, PLAYBOOK_REPO: `file://${playbook}`, ...env } });
 	const version = () => spawnSync(join(home, ".local/bin/morris"), ["--version"], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } }).stdout;
-	return { base, home, bin, git, release, install, version, share: join(home, ".local/share"), npmLog: () => readFileSync(join(base, "npm.log"), "utf8") };
+	return { base, home, bin, playbook, playbookGit, git, release, install, version, share: join(home, ".local/share"), npmLog: () => readFileSync(join(base, "npm.log"), "utf8") };
 }
 
 test("a first install works, a second brings the newest release, and no temp folder stays", { skip }, () => {
@@ -51,7 +65,7 @@ test("a first install works, a second brings the newest release, and no temp fol
 	assert.match(second.stdout, /^installed: morris 0\.10\.0, Pi \S+, release v0\.10\.0$/m, second.stderr);
 	assert.doesNotMatch(second.stdout, /PATH/);
 	assert.match(at.version(), /^morris 0\.10\.0,/);
-	assert.deepEqual(readdirSync(at.share), ["morris"]);
+	assert.deepEqual(readdirSync(at.share), ["morris", "morris-playbook"]);
 });
 
 test("an install that fails leaves the morris that was there", { skip }, () => {
@@ -65,17 +79,51 @@ test("an install that fails leaves the morris that was there", { skip }, () => {
 	assert.equal(status, 1);
 	assert.match(stderr, /the new copy does not run/);
 	assert.match(at.version(), /^morris 0\.0\.1,/);
+	assert.deepEqual(readdirSync(at.share), ["morris", "morris-playbook"]);
+});
+
+test("the playbook is fetched where there is none, and updated or repaired with morris", { skip }, () => {
+	const at = setup();
+	const own = join(at.share, "morris-playbook");
+	const first = at.install();
+	assert.match(first.stdout, /^installed: the playbook, with its commands in /m, first.stderr);
+	assert.match(first.stdout, /^ +Skipped: \/somewhere\/pb-y .*\nins/m);
+	assert.ok(existsSync(join(own, "hooks/pi-gate.js")));
+	writeFileSync(join(at.playbook, "commands/core/pb-new.md"), "");
+	at.playbookGit("add", "commands");
+	at.playbookGit("commit", "-qm", "two");
+	at.playbookGit("tag", "v2.41.0");
+	assert.match(at.install().stdout, /^installed: the playbook, release v2\.41\.0,/m);
+	assert.ok(existsSync(join(own, "commands/core/pb-new.md")));
+	renameSync(own, join(at.base, "gone"));
+	assert.match(at.install().stdout, /^installed: the playbook, /m);
+	assert.ok(existsSync(join(own, "hooks/pi-gate.js")));
+});
+
+test("a playbook from elsewhere is used as it is, and a broken one is told, not replaced", { skip }, () => {
+	const at = setup();
+	spawnSync(join(at.playbook, "scripts/install.sh"), ["--target", "agents"], { env: { ...process.env, HOME: at.home } });
+	const stub = join(at.home, ".agents/skills/pb-x/SKILL.md");
+	const before = readFileSync(stub, "utf8");
+	const { status, stdout, stderr } = at.install();
+	assert.equal(status, 0, stderr);
+	assert.ok(stdout.includes(`using the playbook in ${at.playbook}\n`), stdout);
+	rmSync(join(at.playbook, "commands/core/pb-x.md"));
+	const broken = at.install();
+	assert.equal(broken.status, 1);
+	assert.match(broken.stderr, /name a file that is gone/);
+	assert.equal(readFileSync(stub, "utf8"), before);
 	assert.deepEqual(readdirSync(at.share), ["morris"]);
 });
 
 test("what is not this morris is left alone", { skip }, () => {
-	for (const path of [".local/bin/morris", ".local/share/morris"]) {
+	for (const path of [".local/bin/morris", ".local/share/morris", ".local/share/morris-playbook"]) {
 		const at = setup();
 		mkdirSync(dirname(join(at.home, path)), { recursive: true });
 		writeFileSync(join(at.home, path), "mine");
 		const { status, stderr } = at.install();
 		assert.equal(status, 1);
-		assert.match(stderr, /is there already and is not .*morris: move it away first$/m);
+		assert.match(stderr, /is there already and is not .*(morris|playbook): move it away first$/m);
 		assert.equal(readFileSync(join(at.home, path), "utf8"), "mine");
 	}
 });

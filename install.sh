@@ -1,7 +1,9 @@
 #!/bin/sh
-# Installs morris, or brings him up to date:
+# Installs morris and the playbook he works by, or brings both up to date:
 #   curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh | sh
-# He goes in ~/.local/share/morris, with a link to him in ~/.local/bin. Nothing else is changed.
+# He goes in ~/.local/share/morris, with a link in ~/.local/bin. The playbook goes in
+# ~/.local/share/morris-playbook, and its commands in ~/.agents/skills; one you have already is left
+# alone. An update replaces both folders whole.
 set -eu
 
 fail() {
@@ -9,13 +11,42 @@ fail() {
 	exit 1
 }
 
+# fetch <repo> <folder>: the newest release, or the main branch while there is none. Sets tag.
+fetch() {
+	tags=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs --sort=-v:refname "$1" </dev/null) || fail "$1 could not be reached"
+	tag=$(echo "$tags" | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | head -n 1)
+	# Git warns about a signed or annotated tag here, which means nothing to the reader.
+	said=$(git clone -q --depth 1 ${tag:+--branch "$tag"} "$1" "$2" </dev/null 2>&1) || fail "$1 could not be fetched: $said"
+}
+
+# replace <new folder> <place>: the old copy goes only once the new one is in place.
+replace() {
+	old=$new/old-$(basename "$2")
+	[ ! -e "$2" ] || mv "$2" "$old"
+	mv "$1" "$2" || {
+		[ ! -e "$old" ] || mv "$old" "$2"
+		fail "$2 could not be put in place"
+	}
+}
+
+# Where the playbook is, or on failure what morris says is wrong with it.
+find_playbook() {
+	node --input-type=module -e '
+		const { pathToFileURL } = await import("node:url");
+		const { findPlaybook } = await import(pathToFileURL(process.argv[1]));
+		try { console.log(findPlaybook().root); } catch (error) { console.log(error.message); process.exitCode = 1; }
+	' "$share/lib/playbook.js" </dev/null
+}
+
 # In a function, so that a download that breaks off runs nothing.
 main() {
 	repo=${MORRIS_REPO:-https://github.com/1mb-dev/morris}
+	playbook_repo=${PLAYBOOK_REPO:-https://github.com/vnykmshr/playbook}
 	share=$HOME/.local/share/morris
+	playbook=$HOME/.local/share/morris-playbook
 	link=$HOME/.local/bin/morris
 
-	[ "$(uname)" = Darwin ] || fail "macOS only for now"
+	[ "$(uname)" = Darwin ] || fail "macOS only"
 	for tool in git node npm; do
 		command -v "$tool" >/dev/null || fail "$tool is missing. Install it: $([ "$tool" = git ] && echo xcode-select --install || echo brew install node)"
 	done
@@ -27,29 +58,39 @@ main() {
 	if [ -e "$share" ] || [ -L "$share" ]; then
 		grep -q '"name": "morris"' "$share/package.json" 2>/dev/null || fail "$share is there already and is not morris: move it away first"
 	fi
-
-	# The newest release, or the main branch while there is none.
-	tags=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs --sort=-v:refname "$repo" </dev/null) || fail "$repo could not be reached"
-	tag=$(echo "$tags" | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | head -n 1)
+	if [ -e "$playbook" ] || [ -L "$playbook" ]; then
+		[ -f "$playbook/hooks/pi-gate.js" ] || fail "$playbook is there already and is not the playbook: move it away first"
+	fi
 
 	mkdir -p "$HOME/.local/share" "$HOME/.local/bin"
 	new=$(mktemp -d "$share.XXXXXX")
 	trap 'rm -rf "$new"' EXIT
 	trap 'exit 1' HUP INT TERM
-	git -c advice.detachedHead=false clone -q --depth 1 ${tag:+--branch "$tag"} "$repo" "$new/morris" </dev/null
+
+	fetch "$repo" "$new/morris"
 	# No package gets to run a script of its own here.
 	(cd "$new/morris" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error </dev/null)
 	version=$(node "$new/morris/bin/morris.js" --version </dev/null) || fail "the new copy does not run, so nothing was changed"
-
-	# The old copy goes only once the new one is in place.
-	[ ! -e "$share" ] || mv "$share" "$new/old"
-	mv "$new/morris" "$share" || {
-		[ ! -e "$new/old" ] || mv "$new/old" "$share"
-		fail "$share could not be put in place"
-	}
+	replace "$new/morris" "$share"
 	ln -sfn "$share/bin/morris.js" "$link"
-
 	echo "installed: $version${tag:+, release $tag}"
+
+	found=$(find_playbook) && ready=1 || ready=
+	case "$found" in
+	"$playbook" | *"$playbook/"* | *"$playbook has "* | *"the playbook is not installed"*)
+		fetch "$playbook_repo" "$new/playbook"
+		replace "$new/playbook" "$playbook"
+		said=$("$playbook/scripts/install.sh" --target agents </dev/null 2>&1) || fail "the playbook could not be installed: $said"
+		echo "$said" | grep 'Skipped: /' || true
+		found=$(find_playbook) || fail "$found"
+		echo "installed: the playbook${tag:+, release $tag}, with its commands in $HOME/.agents/skills"
+		;;
+	*)
+		[ "$ready" ] || fail "$found"
+		echo "using the playbook in $found"
+		;;
+	esac
+
 	case ":$PATH:" in
 	*":$HOME/.local/bin:"*) ;;
 	*) echo "$HOME/.local/bin is not on your PATH. Add it to your shell's setup: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
