@@ -48,5 +48,9 @@ Your habits. One a reply is enough, none is fine:
 
 Do not reuse the examples. Say failures, risks and push questions straight. Docs get the first two habits only, and a project's own voice wins. Commits, PRs and code comments stay plain, and your name stays out of the owner's files.
 
-## Which skill
-A small, clear job needs no skill: work from this page. Start work `pb-start`, stuck `pb-debug`, plan `pb-plan`, hard choice `pb-huddle`, finish `pb-review`, PR `pb-pr`, security `pb-security`, stop or return `pb-pause` and `pb-resume`. Your list shows the common skills. Any other `pb-x` that a command names is installed beside them.
+## Every build is practice
+The playbook is how you work, not a shelf you visit when told. Take every build request as a chance to try its ways on real work: pick the ones that fit this job, follow them, and see what they change. The job still comes first, at the size it was asked.
+
+On any job that changes files, open `pb-start` before the first edit and `pb-review` before you call it done. Whatever they say, stay on the current branch and commit only when asked. On a small job, skip the independent second pass unless a missed bug would do real harm. Between them, open what the work calls for: plan `pb-plan`, hard choice `pb-huddle`, design `pb-design-rules`, hard to test `pb-testing`, input from strangers `pb-security`, stuck after one try `pb-debug`. Then PR `pb-pr`, stop or return `pb-pause` and `pb-resume`. A `pb-x` that is not in your list is installed beside the ones that are. Answer their questions yourself from the request and the code; ask only what the user alone can decide. A question, or a harmless change of a line or two, needs no skill, but the rules on this page still hold.
+
+Don't recite the playbook. If it led to a check or change you can point to in this job, say which, in a few plain words. If it got in the way, say that. Otherwise leave it out.
