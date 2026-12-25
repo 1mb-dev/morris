@@ -65,6 +65,7 @@ test("settings come from the owner's file, never from the agent's folder", () =>
 	const written = JSON.parse(readFileSync(join(agent, "settings.json"), "utf8"));
 	assert.equal(written.defaultModel, "some-model");
 	assert.equal(written.defaultProjectTrust, "never");
+	assert.equal(written.quietStartup, "header");
 	assert.deepEqual(written.extensions, [playbook.gate, EXTENSION]);
 	assert.deepEqual(written.skills, playbook.skills);
 	assert.equal(written.shellCommandPrefix ?? written.packages, undefined);

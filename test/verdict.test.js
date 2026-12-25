@@ -121,8 +121,8 @@ const cases = {
 	"a model error after a second failure": { check: "exit 3", ignore: true, replies: [FORGE, "one", "two", { bash: "echo y > b.txt" }, ERROR], print: [TWICE("exit 3", 3)], exit: 1 },
 };
 
-// Every talk session here opens with the line about /trust, which is not under test.
-const plain = (lines) => lines.filter((line) => !line.includes("/trust")).map((line) => line.replace(/\((under 1|\d+) s\)/, "(T)"));
+// Every talk session here opens with the line about /trust and the one that names the check.
+const plain = (lines) => lines.filter((line) => !/\/trust|^morris: boxed to /.test(line)).map((line) => line.replace(/\((under 1|\d+) s\)/, "(T)"));
 
 describe("the last word on a request", { concurrency: 4, skip }, () => {
 	Object.entries(cases).forEach(([name, { check, repo, ignore, gate, args, before, replies, print, talk = print, exit = 0 }], i) => {

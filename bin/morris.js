@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { basename, join } from "node:path";
-import { boxed, boxEnv, findPi, findProject, profile, stateDirs } from "../lib/box.js";
+import { findCheck } from "../agent/find-check.js";
+import { boxed, boxEnv, findPi, findProject, git, profile, stateDirs } from "../lib/box.js";
 import { BUDGET, capture, measure } from "../lib/budget.js";
 import { checkBox } from "../lib/check.js";
 import { checkPlaybook, findPlaybook } from "../lib/playbook.js";
@@ -88,6 +89,8 @@ async function main(args) {
 	if (args[0] !== "check") return start(box, args);
 	console.log(`box held: Pi ${pi.version}, project ${box.project}`);
 	console.log(`playbook loaded: ${playbook.skills.length} skills, push gate on, from ${playbook.root}`);
+	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
+	console.log(found ? `check: \`${found.command}\`` : "check: none found, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	return 0;
 }
 

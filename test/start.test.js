@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import { findPi, stateDirs } from "../lib/box.js";
 import { findPlaybook } from "../lib/playbook.js";
 import { EXTENSION, writeSetup } from "../lib/setup.js";
-import { model, setup, skip } from "./helpers/session.js";
+import { model, session, setup, skip } from "./helpers/session.js";
 
 const MORRIS = join(import.meta.dirname, "../bin/morris.js");
 const PROBE = join(import.meta.dirname, "../lib/playbook-probe.js");
@@ -35,6 +35,22 @@ test("help is not a job for the model", () => {
 });
 
 describe("a start", { concurrency: 3, skip }, () => {
+	for (const [name, check, line] of [["names", "make lint", "check: `make lint`"], ["none", "", "check: none found"]]) {
+		test(`check says which check will run: ${name}`, () => {
+			const { status, stdout, stderr } = morris(setup(`check-${name}`, check), "check");
+			assert.equal(status, 0, stderr);
+			assert.ok(stdout.split("\n").some((text) => text.startsWith(line)), stdout);
+		});
+	}
+
+	test("a talk opens with the box and the check, and a print job does not", async () => {
+		const at = setup("opens", "true");
+		const line = `morris: boxed to ${at.project}, check: \`true\``;
+		const talk = await session(at, ["hello"], { prompts: ["a", "b"] });
+		assert.equal(talk.notes.filter((note) => note === line).length, 1, JSON.stringify(talk.notes));
+		assert.equal((await session(at, ["hello"])).errors.includes("boxed to"), false);
+	});
+
 	test("the agent does not start on morris's folder without the box", () => {
 		const at = setup("unboxed", "true");
 		const state = stateDirs(join(at.base, "state"));

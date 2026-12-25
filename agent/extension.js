@@ -1,9 +1,10 @@
 // Playbook rules, made mechanical: warn when work starts on a dirty tree, run the project's own
 // check before the agent settles, handing a failure back once, and hold a forge arc to its record.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
+import { findCheck } from "./find-check.js";
 import { hasRecord, opened, unopenedFinders } from "./forge.js";
 import { addFreshReview } from "./fresh-review.js";
 import { inBox } from "./in-box.js";
@@ -89,26 +90,8 @@ export default function (pi) {
 		touched = false;
 	}
 
-	// The owner's choice sits in .git/config, which the box keeps the agent out of. Only that
-	// file counts: the agent can write the user-level git settings inside the box. `text` is
-	// what the command runs, where the agent can edit it.
-	async function findCheck() {
-		const chosen = (await git("config", "--local", "--no-includes", "morris.check"))?.trim();
-		if (chosen) return { command: chosen, text: chosen };
-		if (existsSync(join(root, "package.json"))) {
-			try {
-				const text = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts?.test;
-				if (text && !text.includes("no test specified")) return { command: "npm test", text };
-			} catch {
-				// A broken package.json has no check to offer; the agent may be halfway through writing it.
-			}
-		}
-		if (existsSync(join(root, "Makefile"))) {
-			const [text, target] = readFileSync(join(root, "Makefile"), "utf8").match(/^(check|test):.*(?:\n\t.*)*/m) ?? [];
-			if (target) return { command: `make ${target}`, text };
-		}
-		return undefined;
-	}
+	// Only the project's own file counts: the agent can write the user-level git settings inside the box.
+	const theCheck = async () => findCheck(root, (await git("config", "--local", "--no-includes", "morris.check"))?.trim());
 
 	// On one line: a line break in text the agent wrote could pass for a notice of ours.
 	function say(ctx, message, type = "warning") {
@@ -169,11 +152,12 @@ export default function (pi) {
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
 		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
-		const check = await findCheck();
+		const check = await theCheck();
 		const told = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === CHECK)?.data;
 		known = told ? told.text && told : check;
 		vouched = known?.text;
 		if (!told) pi.appendEntry(CHECK, { text: vouched });
+		if (check && ctx.hasUI) say(ctx, `morris: boxed to ${root}, check: \`${check.command}\``, "info");
 		if (!check) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	});
 
@@ -217,7 +201,7 @@ export default function (pi) {
 	// Returns what to tell the agent, or sets the verdict.
 	async function checkWork(ctx) {
 		verdict = undefined;
-		const found = await findCheck();
+		const found = await theCheck();
 		if (known && found?.text !== known.text) {
 			say(ctx, `the project's check changed. It was: ${JSON.stringify(known.text)}. It is now: ${found ? JSON.stringify(found.text) : "gone"}`);
 		}
