@@ -1,6 +1,6 @@
 // The last word on a request: what the owner reads in talk, and what a caller of --print reads on stderr.
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, test } from "node:test";
 import { findPlaybook } from "../lib/playbook.js";
@@ -95,6 +95,20 @@ const cases = {
 		before: commit({ ".gitignore": "todos/\n", Makefile: "test:\n\ttest -f ok\n" }), replies: [FORGE, "one", { bash: "touch ok" }, "two", { bash: `${RECORD}; rm Makefile` }],
 		print: [CHANGED("test:\n\ttest -f ok"), FINDERS, "not checked: the project's check is gone"], talk: [CHANGED("test:\n\ttest -f ok"), FINDERS],
 	},
+	"a forge record behind a link the box does not follow": {
+		check: "true", replies: [FORGE],
+		before: (at) => {
+			commit({ ".gitignore": "todos\n" })(at);
+			mkdirSync(join(at.base, "desk/forge"), { recursive: true });
+			writeFileSync(join(at.base, "desk/forge/x.md"), "stage");
+			symlinkSync(join(at.base, "desk"), join(at.project, "todos"));
+		},
+		print: [/^forge: the record could not be looked for: "EPERM/, FINDERS, PASSED("true")],
+	},
+	"an archive of forge records that cannot be read": {
+		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s forge-x.md todos/done/forge-x.md` }],
+		print: [/^forge: the record could not be looked for: "ELOOP.*done/, FINDERS, PASSED("true")],
+	},
 	"a cut reply with its forge record written": { check: "true", ignore: true, replies: [FORGE, { bash: RECORD }, { cut: "half" }], print: [FINDERS, CUT], exit: 1 },
 	"a check that is killed": { check: "kill -9 $$", replies: [WORK], print: ["not done: after one more turn, `kill -9 $$` still was killed"], exit: 1 },
 	"a gate that is broken": { check: "true", gate: "external-action-gate did not run (ETIMEDOUT), command blocked", replies: [{ bash: "ls" }], print: [FAULT, SAME], talk: [] },
@@ -168,6 +182,13 @@ describe("the last word on a request", { concurrency: 4, skip }, () => {
 		commit({ Makefile: "test:\n\tsleep 1; exit 3\n" })(at);
 		const run = await session(at, [WORK, "ALPHA", { bash: "rm Makefile" }], { queued: { after: "ALPHA", message: "SECOND JOB" } });
 		assert.equal(run.notes.at(-1), "not done: the project's check did not pass, and now it is gone");
+	});
+
+	test("a pass is kept when the forge record cannot be read and the session cannot be saved", async () => {
+		const at = setup("unsaved-pass", "chmod -R a-w $PI_CODING_AGENT_SESSION_DIR/*");
+		const run = await session(at, [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s forge-x.md todos/done/forge-x.md` }], { id: "s1" });
+		assert.match(run.errors, /EACCES.*\n[^]*^morris: checked: /m);
+		assert.doesNotMatch(run.errors, /not done/);
 	});
 
 	test("a failure is told when the session cannot be saved", async () => {

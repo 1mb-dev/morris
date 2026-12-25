@@ -256,7 +256,15 @@ export default function (pi) {
 		if (!files.has("pb-forge") || !worked) return undefined;
 		// The session's own start: an arc may have been closed before a resume.
 		const began = Date.parse(ctx.sessionManager.getHeader()?.timestamp) || 0;
-		if (!hasRecord(root, began) && !entries.some((entry) => entry.customType === RECORD)) {
+		let recorded = entries.some((entry) => entry.customType === RECORD);
+		try {
+			recorded ||= hasRecord(root, began);
+		} catch (error) {
+			recorded = true;
+			say(ctx, `forge: the record could not be looked for: ${JSON.stringify(error.message)}`);
+			pi.appendEntry(RECORD); // told once; last: it throws when the session cannot be saved
+		}
+		if (!recorded) {
 			forgeWork = true; // the notice below still has to cover it
 			hasBuilt = didBuild;
 			if (cut) return undefined; // it cannot be given again, which is what the request asks for
@@ -272,28 +280,25 @@ export default function (pi) {
 
 	pi.on("agent_before_settle", async (event, ctx) => {
 		if (event.outcome !== "completed") return undefined;
-		try {
-			return await beforeSettle(event, ctx);
-		} catch (error) {
-			verdict = { failed: true, text: `not done: the check could not be run: ${JSON.stringify(error.message)}` };
-			return undefined;
-		}
-	});
-
-	async function beforeSettle(event, ctx) {
 		const hand = (customType, content) => ({ entries: [...event.entries, { type: "custom_message", customType, content, display: true }], continue: true });
 		const now = await fingerprint();
 		if (moved(now)) {
 			forgeWork = true;
 			if (now === undefined || (await projectFiles()) !== built) hasBuilt = true;
-			const failure = await checkWork(ctx);
+			let failure;
+			try {
+				failure = await checkWork(ctx);
+			} catch (error) {
+				verdict = { failed: true, text: `not done: the check could not be run: ${JSON.stringify(error.message)}` };
+				return undefined;
+			}
 			if (failure) return hand("morris-check", failure);
 			await settle();
 		}
+		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the agent's reply was cut off" };
 		const request = checkForge(ctx);
 		if (request) return hand(RECORD, request);
-		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the agent's reply was cut off" };
 		verdict ??= { printOnly: true, text: `not checked: ${now === undefined ? "nothing changed" : "git sees no new change"}` };
 		return undefined;
-	}
+	});
 }
