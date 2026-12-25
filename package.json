@@ -2,7 +2,7 @@
   "name": "morris",
   "version": "0.0.0",
   "private": true,
-  "description": "A coding agent for small jobs beside your main one: Pi working by an engineering playbook, boxed to one project",
+  "description": "A coding agent for small jobs, to use beside your main agent: Pi working by an engineering playbook, boxed to one project",
   "license": "MIT",
   "type": "module",
   "bin": {
