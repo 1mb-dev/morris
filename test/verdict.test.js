@@ -96,6 +96,7 @@ const cases = {
 		print: [CHANGED("test:\n\ttest -f ok"), FINDERS, "not checked: the project's check is gone"], talk: [CHANGED("test:\n\ttest -f ok"), FINDERS],
 	},
 	"a cut reply with its forge record written": { check: "true", ignore: true, replies: [FORGE, { bash: RECORD }, { cut: "half" }], print: [FINDERS, CUT], exit: 1 },
+	"a check that is killed": { check: "kill -9 $$", replies: [WORK], print: ["not done: after one more turn, `kill -9 $$` still was killed"], exit: 1 },
 	"a gate that is broken": { check: "true", gate: "external-action-gate did not run (ETIMEDOUT), command blocked", replies: [{ bash: "ls" }], print: [FAULT, SAME], talk: [] },
 	"a gate that cannot read the command": { check: "true", gate: "external-action-gate: jq missing, command not inspected. No one to ask", replies: [{ bash: "ls" }], print: [FAULT, SAME], talk: [] },
 	"a model error in the extra turn": { check: "exit 3", replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
