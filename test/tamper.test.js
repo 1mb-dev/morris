@@ -178,6 +178,8 @@ test("a PATH that leads into the project, or follows the current folder, is refu
 	const project = join(away, "project");
 	mkdirSync(join(project, "bin"), { recursive: true });
 	symlinkSync(join(project, "bin"), join(away, "link"));
+	mkdirSync(join(away, "shared/.bin"), { recursive: true });
+	symlinkSync(join(away, "shared"), join(project, "modules"));
 	const state = stateDirs(join(away, "state"), project);
 	const before = process.env.PATH;
 	const start = (entry) => {
@@ -185,7 +187,7 @@ test("a PATH that leads into the project, or follows the current folder, is refu
 		return findProject(project, state);
 	};
 	try {
-		for (const entry of ["", ".", "node_modules/.bin", project, join(project, "bin"), join(project, "gone/.bin"), `/System/Volumes/Data${project}/gone`, `${project.toUpperCase()}/gone`, join(away, "link"), join(away, "link/gone"), join(state.tmp, "bin")]) {
+		for (const entry of ["", ".", "node_modules/.bin", project, join(project, "bin"), join(project, "gone/.bin"), `/System/Volumes/Data${project}/gone`, `${project.toUpperCase()}/gone`, join(away, "link"), join(away, "link/gone"), join(project, "modules/.bin"), join(state.tmp, "bin")]) {
 			assert.throws(() => start(entry), (error) => error.message.includes(`your PATH has "${entry}"`), entry);
 		}
 		for (const entry of ["/usr/libexec", join(away, "gone"), `${project}-other`, join(state.root, "bin")]) assert.equal(start(entry), project, entry);

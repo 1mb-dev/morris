@@ -1,7 +1,7 @@
 // Lets a failing command fail its pipeline, so that `npm test | tail && ...` stops there.
 // Only where every pipe goes straight into a command that reads to the end. After one that stops
 // early, such as head, the command before it dies of a closed pipe, which is no failure.
-const READS_ALL = /^\s*(?:tail|tee|cat)(?=[\s;&)]|$)/;
+const READS_ALL = /^(?:\s|\\\n)*(?:tail|tee|cat)(?=[\s;&)>]|$)/;
 
 const readsAll = (command) => {
 	const readers = command.split(/(?<!\|)\|(?!\|)&?/).slice(1);

@@ -78,20 +78,43 @@ test("git data kept elsewhere in the project is refused, since only .git is guar
 test("a project that the owner's own settings are links into is refused", () => {
 	const { box, project } = setup("dotfiles");
 	const home = join(root, "dotfiles", "home");
-	mkdirSync(join(home, ".config"), { recursive: true });
+	for (const dir of [".config/git", ".zsh"]) mkdirSync(join(home, dir), { recursive: true });
 	writeFileSync(join(project, "zshrc"), "");
 	symlinkSync(project, join(home, "shortcut"));
 	const before = process.env.HOME;
 	process.env.HOME = home;
 	try {
 		assert.equal(findProject(project, box.state), project);
-		for (const link of [".zshrc", ".config/zsh"]) {
+		for (const link of [".zshrc", ".config/zsh", ".zsh/rc", ".config/git/config"]) {
 			symlinkSync(join(project, "zshrc"), join(home, link));
-			assert.throws(() => findProject(project, box.state), (error) => error.message.includes(`${join(home, link)} is a link into`), link);
+			assert.throws(() => findProject(project, box.state), (error) => error.message.includes(`${join(home, link)} is in, or links into,`), link);
 			rmSync(join(home, link));
 		}
+		const nested = join(home, ".tool/worktree");
+		mkdirSync(nested, { recursive: true });
+		assert.equal(findProject(nested, box.state), nested, "a project kept in a dot folder");
 	} finally {
 		process.env.HOME = before;
+	}
+});
+
+test("a project that holds a file of the owner's global git settings is refused", () => {
+	const { box, project } = setup("global-include");
+	const settings = join(root, "global-include", "gitconfig");
+	const shared = join(project, "it's shared.gitconfig");
+	writeFileSync(shared, "[alias]\n\tx = status\n");
+	writeFileSync(settings, `[include]\n\tpath = ${shared}\n`);
+	const before = process.env.GIT_CONFIG_GLOBAL;
+	const start = (file) => {
+		process.env.GIT_CONFIG_GLOBAL = file;
+		return findProject(project, box.state);
+	};
+	try {
+		assert.throws(() => start(settings), (error) => error.message.includes(`git reads your settings from ${shared}`));
+		assert.equal(start("/dev/null"), project);
+	} finally {
+		if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+		else process.env.GIT_CONFIG_GLOBAL = before;
 	}
 });
 
