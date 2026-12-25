@@ -11,8 +11,10 @@ import { runCheck } from "./run-check.js";
 
 const CHECK_TIMEOUT_MS = 300_000;
 
-// Session entries: the tree as the agent last left it, and the request for a forge record.
+// Session entries: the tree as the agent last left it, the check that the owner last heard of, and
+// the request for a forge record.
 const TREE = "morris-tree";
+const CHECK = "morris-vouched";
 const RECORD = "morris-record";
 
 // Text the agent may have written, as one line: a line break in it could pass for a notice of ours.
@@ -113,13 +115,18 @@ export default function (pi) {
 	// Whether the work differs from what the last verdict was about.
 	const moved = (now) => (now === undefined ? touched : now !== settled);
 
+	function vouch(text) {
+		if (text !== vouched) pi.appendEntry(CHECK, { text });
+		vouched = text;
+	}
+
 	async function giveVerdict(ctx) {
 		const given = verdict;
 		verdict = undefined;
 		if (!given || (given.passed && moved(await fingerprint()))) return;
-		if ("check" in given) vouched = given.check;
+		if (given.check) vouch(given.check);
 		if (given.printOnly && ctx.hasUI) return;
-		say(ctx, given.text, given.passed ? "info" : "warning");
+		say(ctx, given.text, given.passed && !given.changed ? "info" : "warning");
 		// With no screen, a script that started morris has only the exit status to go by.
 		if (given.failed && !ctx.hasUI) process.exitCode = 1;
 	}
@@ -156,9 +163,12 @@ export default function (pi) {
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
 		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
-		known = await findCheck();
+		const check = await findCheck();
+		const told = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === CHECK)?.data;
+		known = told ? told.text && told : check;
 		vouched = known?.text;
-		if (!known) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
+		if (!told) pi.appendEntry(CHECK, { text: vouched });
+		if (!check) say(ctx, "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	});
 
 	pi.on("agent_settled", async (_event, ctx) => {
@@ -202,19 +212,18 @@ export default function (pi) {
 			say(ctx, `the project's check changed. It was: ${quote(known.text)}. It is now: ${found ? quote(found.text) : "gone"}`);
 		}
 		known = found;
-		const check = found?.text;
 		if (!found) {
-			verdict = { check, printOnly: true, text: `not checked: ${vouched ? "the project's check is gone" : "no check found"}` };
+			verdict = { printOnly: true, text: `not checked: ${vouched ? "the project's check is gone" : "no check found"}` };
 			return undefined;
 		}
 
-		const { command } = found;
+		const { command, text: check } = found;
 		const changed = check !== vouched && "the check itself is new or changed";
 		const began = performance.now();
 		const { ended, code, output } = await run(ctx, command);
 		const seconds = Math.round((performance.now() - began) / 1000) || "under 1";
 		if (ended === "passed") {
-			verdict = { check, passed: true, text: `checked: \`${command}\` passed (${seconds} s)${changed ? `, but ${changed}` : ""}` };
+			verdict = { check, changed, passed: true, text: `checked: \`${command}\` passed (${seconds} s)${changed ? `, but ${changed}` : ""}` };
 			return undefined;
 		}
 		if (ended === "stopped") {

@@ -75,6 +75,7 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 	let errors = "";
 	const asked = [];
 	const notes = [];
+	const levels = [];
 	const closed = new Promise((resolve) => child.on("close", resolve));
 	child.stderr.on("data", (data) => (errors += data));
 	let pending = "";
@@ -92,7 +93,10 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 			if (queued && event.type === "message_end" && JSON.stringify(event.message.content).includes(queued.after)) {
 				setTimeout(() => send({ type: "prompt", message: queued.message, streamingBehavior: "followUp" }), 200);
 			}
-			if (event.method === "notify") notes.push(event.message);
+			if (event.method === "notify") {
+				notes.push(event.message);
+				levels.push(event.notifyType);
+			}
 			if (event.type === "agent_settled") next();
 		}
 	});
@@ -106,5 +110,5 @@ export async function session(at, replies, { confirm, prompts = ["go"], queued, 
 	const exit = await closed;
 	clearInterval(watch);
 	stub.close();
-	return { exit, output, errors, asked, notes, requests: stub.requests };
+	return { exit, output, errors, asked, notes, levels, requests: stub.requests };
 }

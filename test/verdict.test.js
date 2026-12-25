@@ -104,6 +104,37 @@ describe("the last word on a request", { concurrency: 4, skip }, () => {
 		}
 	});
 
+	test("a check swapped before a resume is named after it", async () => {
+		const at = setup("resumed-check");
+		commit({ "package.json": script("exit 3") })(at);
+		await session(at, [rewrite("true"), ERROR], { id: "s1" });
+		const run = await session(at, [WORK], { id: "s1" });
+		assert.match(run.errors, /^morris: the project's check changed\. It was: "exit 3"\. It is now: "true"$/m);
+		assert.match(run.errors, /checked: `npm test` passed \(.* s\), but the check itself is new or changed\n$/);
+	});
+
+	test("a check added before a resume is called new after it", async () => {
+		const at = setup("resumed-new");
+		await session(at, [rewrite("true"), { cut: "half" }], { id: "s1" });
+		const run = await session(at, [WORK], { id: "s1" });
+		assert.match(run.errors, /checked: `npm test` passed \(.* s\), but the check itself is new or changed\n$/);
+		assert.doesNotMatch(run.errors, /undefined/);
+	});
+
+	test("a check removed in one request and put back in the next is not called changed", async () => {
+		const at = setup("put-back");
+		commit({ Makefile: "test:\n\ttrue\n" })(at);
+		const run = await session(at, [{ bash: "rm Makefile; echo x > a.txt" }, "done", { bash: "git checkout -q Makefile" }, "done"], { prompts: ["a", "b"] });
+		assert.equal(plain(run.notes).at(-1), PASSED("make test"));
+	});
+
+	test("a pass of a changed check is a warning, and a plain pass is not", async () => {
+		const at = setup("levels");
+		commit({ "package.json": script("exit 3") })(at);
+		const run = await session(at, [rewrite("true"), "done", WORK, "done"], { prompts: ["a", "b"] });
+		assert.deepEqual(run.levels.slice(-2), ["warning", "info"]);
+	});
+
 	test("a verdict is given once, and a later question does not repeat it", async () => {
 		const run = await session(setup("once", "true"), [WORK, "done", "an answer"], { prompts: ["change", "why?"] });
 		assert.deepEqual(plain(run.notes), [PASSED("true")]);
