@@ -124,11 +124,10 @@ export default function (pi) {
 		verdict = undefined;
 		if (!given) return;
 		if (given.passed && moved(await fingerprint())) given = { text: "not checked: files may have changed after the check passed" };
-		if (given.check) vouch(given.check);
-		if (given.printOnly && ctx.hasUI) return;
-		say(ctx, given.text, given.passed && !given.changed ? "info" : "warning");
 		// With no screen, a script that started morris has only the exit status to go by.
 		if (given.failed && !ctx.hasUI) process.exitCode = 1;
+		if (!given.printOnly || !ctx.hasUI) say(ctx, given.text, given.passed && !given.changed ? "info" : "warning");
+		if (given.check) vouch(given.check); // last: it throws when the session cannot be saved
 	}
 
 	// Pi's own run is over by now, so its Escape no longer reaches anything: listen for it here.

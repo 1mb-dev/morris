@@ -144,6 +144,16 @@ describe("the last word on a request", { concurrency: 4, skip }, () => {
 		assert.deepEqual(run.levels.slice(-2), ["warning", "info"]);
 	});
 
+	test("a failure is told when the session cannot be saved", async () => {
+		const at = setup("unsaved");
+		commit({ "package.json": script("true") })(at);
+		const lock = "if [ -f n ]; then chmod -R a-w $PI_CODING_AGENT_SESSION_DIR/*; fi; touch n; exit 3";
+		const run = await session(at, [rewrite(lock), "one"], { id: "s1" });
+		assert.match(run.errors, /EACCES/, "the session was locked");
+		assert.match(run.errors, /^morris: not done: /m);
+		assert.equal(run.exit, 1);
+	});
+
 	test("a verdict is given once, and a later question does not repeat it", async () => {
 		const run = await session(setup("once", "true"), [WORK, "done", "an answer"], { prompts: ["change", "why?"] });
 		assert.deepEqual(plain(run.notes), [PASSED("true")]);
