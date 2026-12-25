@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { hasRecord, opened, unopenedFinders } from "./forge.js";
 import { addFreshReview } from "./fresh-review.js";
+import { inBox } from "./in-box.js";
 import { addPipefail } from "./pipes.js";
 import { runCheck } from "./run-check.js";
 
@@ -29,6 +30,11 @@ function stamp(path) {
 }
 
 export default function (pi) {
+	// Not thrown: Pi would answer an extension that fails to load with advice to start without any.
+	if (!inBox()) {
+		console.error("morris: this would start the agent outside the box, so it does not start. From the project's folder, run morris -c to go on with its last session.");
+		process.exit(1);
+	}
 	addFreshReview(pi, () => root, say);
 	addPipefail(pi);
 

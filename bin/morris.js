@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { constants } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { boxed, boxEnv, findPi, findProject, profile, stateDirs } from "../lib/box.js";
 import { BUDGET, capture, measure } from "../lib/budget.js";
 import { checkBox } from "../lib/check.js";
@@ -51,10 +51,15 @@ function start(box, args) {
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
 		child.on("close", (code, signal) => {
+			if (talks(args) && readdirSync(box.state.sessions).some((name) => name.endsWith(".jsonl"))) console.log(`To go on in the box: ${command()} -c`);
 			resolve(code ?? 128 + constants.signals[signal]);
 		});
 	});
 }
+
+// Pi ends a talk with a resume line of its own, which starts it without the box.
+const talks = (args) => process.stdin.isTTY && process.stdout.isTTY && !["--print", "-p", "--mode", "--version", "-v", "--help", "-h"].some((flag) => args.includes(flag));
+const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${process.argv[1]}`);
 
 async function budget(box, playbook) {
 	const { parts, total } = measure(await capture(box, playbook), readFileSync(join(box.state.agent, "AGENTS.md"), "utf8"));

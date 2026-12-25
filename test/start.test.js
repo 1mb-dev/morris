@@ -1,11 +1,16 @@
 // What the launcher says and refuses, run as the owner would.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
-import { setup } from "./helpers/session.js";
+import { describe, test } from "node:test";
+import { findPi, stateDirs } from "../lib/box.js";
+import { findPlaybook } from "../lib/playbook.js";
+import { EXTENSION, writeSetup } from "../lib/setup.js";
+import { model, setup, skip } from "./helpers/session.js";
 
 const MORRIS = join(import.meta.dirname, "../bin/morris.js");
+const PROBE = join(import.meta.dirname, "../lib/playbook-probe.js");
 const morris = (at, ...args) => spawnSync(process.execPath, [MORRIS, ...args], { cwd: at.project, encoding: "utf8", env: { ...process.env, MORRIS_DIR: join(at.base, "state") } });
 
 test("flags that undo what was just checked are refused, and only as flags", () => {
@@ -27,4 +32,36 @@ test("help is not a job for the model", () => {
 		assert.match(stdout, /^Usage: morris /);
 		assert.match(stdout, /--print "job"/);
 	}
+});
+
+describe("a start", { concurrency: 3, skip }, () => {
+	test("the agent does not start on morris's folder without the box", () => {
+		const at = setup("unboxed", "true");
+		const state = stateDirs(join(at.base, "state"));
+		const playbook = findPlaybook();
+		writeSetup(state, playbook);
+		const plan = { piRoot: findPi().root, cwd: at.project, agentDir: state.agent, commands: [], gate: playbook.gate, extension: EXTENSION };
+		// Pi's loader alone, no session: nothing could reach a model.
+		for (const env of [{ PI_CODING_AGENT_DIR: state.agent }, {}]) {
+			const { status, stdout, stderr } = spawnSync(process.execPath, [PROBE, JSON.stringify(plan)], { cwd: at.project, encoding: "utf8", env: { PATH: process.env.PATH, HOME: at.base, ...env } });
+			assert.deepEqual([status, stdout], [1, ""], stderr);
+			assert.match(stderr, /^morris: this would start the agent outside the box/m);
+		}
+	});
+
+	test("leaving a talk names the way back into the box, last", async () => {
+		const at = setup("leaving", "true");
+		const stub = await model(["ALPHA"]);
+		const state = stateDirs(join(at.base, "state"));
+		writeFileSync(join(state.root, "settings.json"), JSON.stringify({ defaultProvider: "stub", defaultModel: "stub" }));
+		writeFileSync(join(state.agent, "models.json"), JSON.stringify({ providers: { stub: { baseUrl: stub.url, api: "openai-completions", apiKey: "none", models: [{ id: "stub" }] } } }));
+		const script = `set timeout 60\nspawn {${process.execPath}} {${MORRIS}} --no-mcp hello\nexpect ALPHA\nsleep 2\nsend "\\004"\nexpect eof\n`;
+		const child = spawn("/usr/bin/expect", ["-c", script], { cwd: at.project, env: { ...process.env, TERM: "xterm-256color", MORRIS_DIR: state.root } });
+		let out = "";
+		child.stdout.on("data", (data) => (out += data));
+		await new Promise((resolve) => child.on("close", resolve));
+		stub.close();
+		assert.match(out, /To resume this session/, out.slice(-800));
+		assert.equal(out.trimEnd().split(/\r?\n/).at(-1), `To go on in the box: node ${MORRIS} -c`);
+	});
 });
