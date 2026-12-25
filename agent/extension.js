@@ -229,6 +229,7 @@ export default function (pi) {
 		const { ended, code, output } = await run(ctx, command);
 		const seconds = Math.round((performance.now() - began) / 1000) || "under 1";
 		if (ended === "passed") {
+			handedBack = false;
 			verdict = { check, changed, passed: true, text: `checked: \`${command}\` passed (${seconds} s)${changed ? `, but ${changed}` : ""}` };
 			return undefined;
 		}

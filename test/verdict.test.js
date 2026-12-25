@@ -90,6 +90,10 @@ const cases = {
 	"a model error after a pass and a command outside git": {
 		repo: false, before: (at) => writeFileSync(join(at.project, "Makefile"), "test:\n\ttrue\n"), replies: [FORGE, "one", { bash: "ls" }, ERROR], print: [MOVED], exit: 1,
 	},
+	"a removed check that had passed after a failure": {
+		before: commit({ ".gitignore": "todos/\n", Makefile: "test:\n\ttest -f ok\n" }), replies: [FORGE, "one", { bash: "touch ok" }, "two", { bash: `${RECORD}; rm Makefile` }],
+		print: [CHANGED("test:\n\ttest -f ok"), FINDERS, "not checked: the project's check is gone"], talk: [CHANGED("test:\n\ttest -f ok"), FINDERS],
+	},
 	"a model error in the extra turn": { check: "exit 3", replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
 	"a model error in the extra turn, with --mode json": { check: "exit 3", args: ["--mode", "json"], replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
 	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [UNFINISHED], talk: [], exit: 1 },
