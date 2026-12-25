@@ -199,9 +199,11 @@ export default function (pi) {
 	// is not repeated: it is the agent's text.
 	pi.on("tool_execution_end", (event, ctx) => {
 		if (ctx.hasUI || blocked || !event.isError || event.durationMs !== undefined) return;
-		if (!event.result?.content?.[0]?.text?.startsWith("external-action-gate")) return;
+		const reason = event.result?.content?.[0]?.text ?? "";
+		if (!reason.startsWith("external-action-gate")) return;
 		blocked = true;
-		say(ctx, "blocked: a command was stopped by the push gate");
+		// The gate's own faults have no colon after its name.
+		say(ctx, reason.startsWith("external-action-gate:") ? "blocked: a command was stopped by the push gate" : "blocked: the push gate failed, so a command was not run");
 	});
 
 	// Returns what to tell the agent, or sets the verdict.
