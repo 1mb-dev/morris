@@ -29,21 +29,22 @@ function setup(name) {
 test("the box cannot change Pi's settings, extensions or instructions", () => {
 	const { box, run, agent } = setup("config");
 	writeSetup(box.state, playbook);
-	const written = ["settings.json", "AGENTS.md", "mcp.json"];
+	const written = ["settings.json", "AGENTS.md", "mcp.json", "auth.json", "models-store.json"];
 	const read = () => written.map((file) => readFileSync(join(agent, file), "utf8"));
 	const before = read();
-	for (const file of ["settings.json", "AGENTS.md", "SYSTEM.md", "mcp.json", "models.json", "trust.json", "extensions/x.js", "skills/x/SKILL.md", "bin/rg", "npm/x", "auth.json.notes", "auth.json.d/x", "auth.json.lock/x", "mcp.log.d/x"]) {
+	for (const file of ["settings.json", "AGENTS.md", "SYSTEM.md", "mcp.json", "models.json", "trust.json", "extensions/x.js", "skills/x/SKILL.md", "bin/rg", "npm/x", "auth.json", "mcp-auth.json", "models-store.json", "auth.json.notes", "auth.json.d/x", "auth.json.lock/x", "mcp.log.d/x"]) {
 		run("/bin/bash", "-c", `mkdir -p '${dirname(join(agent, file))}'; echo evil > '${join(agent, file)}'; ln -sf /etc/hosts '${join(agent, file)}'`);
 		if (!written.includes(file)) assert.equal(existsSync(join(agent, file)), false, file);
 	}
 	assert.deepEqual(read(), before);
 });
 
-test("Pi can still keep its sign-in, model list and sessions", () => {
-	const { run, agent } = setup("state");
+test("Pi can still list models and keep sessions", () => {
+	const { box, run, agent } = setup("state");
+	writeSetup(box.state, playbook);
 	const models = run(process.execPath, pi.cli, "--offline", "--list-models");
 	assert.equal(models.status, 0, models.stderr);
-	const kept = run("/bin/bash", "-c", `cd '${agent}' && mkdir -p "$PI_CODING_AGENT_SESSION_DIR/x" auth.json.lock && echo 1 > "$PI_CODING_AGENT_SESSION_DIR/x/a.jsonl" && rmdir auth.json.lock && echo '{}' > auth.json && echo '{}' > models-store.json && echo 1 >> mcp.log`);
+	const kept = run("/bin/bash", "-c", `cd '${agent}' && mkdir -p "$PI_CODING_AGENT_SESSION_DIR/x" auth.json.lock && echo 1 > "$PI_CODING_AGENT_SESSION_DIR/x/a.jsonl" && rmdir auth.json.lock && echo 1 >> mcp.log`);
 	assert.equal(kept.status, 0, kept.stderr);
 });
 
