@@ -123,6 +123,7 @@ export default function (pi) {
 		let given = verdict;
 		verdict = undefined;
 		if (!given) return;
+		handedBack = false; // here and not at a queued message, which can come before the owner has heard of the failure
 		if (given.passed && moved(await fingerprint())) given = { text: "not checked: files may have changed after the check passed" };
 		// With no screen, a script that started morris has only the exit status to go by.
 		if (given.failed && !ctx.hasUI) process.exitCode = 1;
@@ -184,7 +185,6 @@ export default function (pi) {
 	// Not before_agent_start, which does not fire for a message queued while the agent works.
 	pi.on("message_start", async (event, ctx) => {
 		if (event.message.role !== "user") return;
-		handedBack = false;
 		blocked = false;
 		await giveVerdict(ctx);
 	});

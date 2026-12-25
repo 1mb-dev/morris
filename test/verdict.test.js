@@ -157,6 +157,19 @@ describe("the last word on a request", { concurrency: 4, skip }, () => {
 		assert.deepEqual(run.levels.slice(-2), ["warning", "info"]);
 	});
 
+	test("a failure is told when the model errors on a job queued during the check", async () => {
+		const at = setup("queued-error", "sleep 1; exit 3");
+		const run = await session(at, [WORK, "ALPHA", ERROR, ERROR], { queued: { after: "ALPHA", message: "SECOND JOB" } });
+		assert.deepEqual(plain(run.notes), [DIED]);
+	});
+
+	test("a failure is told when the check is removed on a job queued during it", async () => {
+		const at = setup("queued-gone");
+		commit({ Makefile: "test:\n\tsleep 1; exit 3\n" })(at);
+		const run = await session(at, [WORK, "ALPHA", { bash: "rm Makefile" }], { queued: { after: "ALPHA", message: "SECOND JOB" } });
+		assert.equal(run.notes.at(-1), "not done: the project's check did not pass, and now it is gone");
+	});
+
 	test("a failure is told when the session cannot be saved", async () => {
 		const at = setup("unsaved");
 		commit({ "package.json": script("true") })(at);
