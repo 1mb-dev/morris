@@ -1,7 +1,7 @@
 // Playbook rules, made mechanical: warn when work starts on a dirty tree, run the project's own
 // check before the agent settles, handing a failure back once, and hold a forge arc to its record.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { matchesKey } from "@earendil-works/pi-tui";
 import { hasRecord, opened, unopenedFinders } from "./forge.js";
@@ -17,6 +17,17 @@ const RECORD = "morris-record";
 
 // Text the agent may have written, as one line: a line break in it could pass for a notice of ours.
 const quote = (text) => JSON.stringify(text).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?");
+
+// Changes when the file does. Never throws: the agent decides what is there, and an error here would
+// skip the check.
+function stamp(path) {
+	try {
+		const file = lstatSync(path);
+		return `${file.size} ${file.mtimeMs}`;
+	} catch (error) {
+		return error.code;
+	}
+}
 
 export default function (pi) {
 	addFreshReview(pi, () => root, say);
@@ -50,8 +61,7 @@ export default function (pi) {
 		// Two diffs and not "diff HEAD", which fails before the first commit.
 		for (const args of [["rev-parse", "HEAD"], ["diff"], ["diff", "--cached"]]) hash.update((await git(...args)) ?? "");
 		for (const entry of status.split("\0").filter((line) => line.startsWith("?? "))) {
-			const file = statSync(join(root, entry.slice(3)), { throwIfNoEntry: false });
-			if (file) hash.update(`${file.size} ${file.mtimeMs}`);
+			hash.update(stamp(join(root, entry.slice(3))));
 		}
 		return hash.digest("hex");
 	}
@@ -63,8 +73,7 @@ export default function (pi) {
 			parts.push((await git(...args, "--", ".", ":(exclude,top)todos", ":(exclude,top).gitignore")) ?? "");
 		}
 		for (const name of parts[2].split("\0").filter(Boolean)) {
-			const file = statSync(join(root, name), { throwIfNoEntry: false });
-			if (file) parts.push(`${file.size} ${file.mtimeMs}`);
+			parts.push(stamp(join(root, name)));
 		}
 		return parts.join("\0");
 	}
@@ -104,10 +113,10 @@ export default function (pi) {
 	// Whether the work differs from what the last verdict was about.
 	const moved = (now) => (now === undefined ? touched : now !== settled);
 
-	function giveVerdict(ctx, now) {
+	async function giveVerdict(ctx) {
 		const given = verdict;
 		verdict = undefined;
-		if (!given || (given.passed && moved(now))) return;
+		if (!given || (given.passed && moved(await fingerprint()))) return;
 		if ("check" in given) vouched = given.check;
 		if (given.printOnly && ctx.hasUI) return;
 		say(ctx, given.text, given.passed ? "info" : "warning");
@@ -153,8 +162,8 @@ export default function (pi) {
 	});
 
 	pi.on("agent_settled", async (_event, ctx) => {
+		await giveVerdict(ctx);
 		const now = await fingerprint();
-		giveVerdict(ctx, now);
 		if (now) pi.appendEntry(TREE, now);
 	});
 
@@ -163,9 +172,9 @@ export default function (pi) {
 	// Not before_agent_start, which does not fire for a message queued while the agent works.
 	pi.on("message_start", async (event, ctx) => {
 		if (event.message.role !== "user") return;
-		if (verdict) giveVerdict(ctx, await fingerprint());
 		handedBack = false;
 		blocked = false;
+		await giveVerdict(ctx);
 	});
 
 	pi.on("message_end", (event) => {
@@ -246,6 +255,15 @@ export default function (pi) {
 
 	pi.on("agent_before_settle", async (event, ctx) => {
 		if (event.outcome !== "completed") return undefined;
+		try {
+			return await beforeSettle(event, ctx);
+		} catch (error) {
+			verdict = { failed: true, text: `not done: the check could not be run: ${JSON.stringify(error.message)}` };
+			return undefined;
+		}
+	});
+
+	async function beforeSettle(event, ctx) {
 		const hand = (customType, content) => ({ entries: [...event.entries, { type: "custom_message", customType, content, display: true }], continue: true });
 		const now = await fingerprint();
 		if (moved(now)) {
@@ -255,10 +273,15 @@ export default function (pi) {
 			if (failure) return hand("morris-check", failure);
 			await settle();
 		}
-		const request = checkForge(ctx);
+		let request;
+		try {
+			request = checkForge(ctx);
+		} catch (error) {
+			say(ctx, `forge: the record could not be looked for: ${JSON.stringify(error.message)}`);
+		}
 		if (request) return hand(RECORD, request);
 		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the reply was cut off" };
 		verdict ??= { printOnly: true, text: `not checked: ${now === undefined ? "nothing changed" : "git sees no new change"}` };
 		return undefined;
-	});
+	}
 }

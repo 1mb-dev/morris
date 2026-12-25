@@ -72,6 +72,13 @@ const cases = {
 	"a forge record turn that breaks a pass": {
 		check: "test ! -f bad", ignore: true, replies: [FORGE, "one", { bash: `${RECORD}; touch bad` }], print: [FINDERS, TWICE("test ! -f bad", 1)], exit: 1,
 	},
+	"a link to itself left by the agent": { check: "exit 3", replies: [{ bash: "ln -s loop loop; echo x > a.txt" }], print: [TWICE("exit 3", 3)], exit: 1 },
+	"a link to itself left by the check": { check: "test -f n && ln -s loop loop; touch n; exit 3", replies: [WORK], print: [TWICE("test -f n && ln -s loop loop; touch n; exit 3", 3)], exit: 1 },
+	"a check that cannot be read": { before: commit({ Makefile: "test:\n\ttrue\n" }), replies: [{ bash: "rm Makefile; mkdir Makefile; touch Makefile/x" }], print: [/^not done: the check could not be run: "EISDIR/], exit: 1 },
+	"a forge record that cannot be read": {
+		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s nowhere todos/done/forge-x.md` }],
+		print: [/^forge: the record could not be looked for: "ENOENT/, PASSED("true")],
+	},
 	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [], exit: 1 },
 	"a model error after a pass": { check: "true", ignore: true, replies: [FORGE, "one", ERROR], print: [PASSED("true")], exit: 1 },
 	"a model error after changes that followed a pass": { check: "true", ignore: true, replies: [FORGE, "one", { bash: "echo y > b.txt" }, ERROR], print: [], exit: 1 },
