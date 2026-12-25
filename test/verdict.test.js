@@ -21,6 +21,8 @@ const NEW = "the check itself is new or changed";
 const SAME = "not checked: git sees no new change";
 const CUT = "not done: the agent's reply was cut off";
 const MOVED = "not checked: files may have changed after the check passed";
+const DIED = "not done: the project's check did not pass, and the run did not finish";
+const UNFINISHED = "not checked: the run did not finish";
 const BLOCKED = "blocked: a command was stopped by the push gate";
 
 const script = (text) => JSON.stringify({ scripts: { test: text } });
@@ -88,7 +90,9 @@ const cases = {
 	"a model error after a pass and a command outside git": {
 		repo: false, before: (at) => writeFileSync(join(at.project, "Makefile"), "test:\n\ttrue\n"), replies: [FORGE, "one", { bash: "ls" }, ERROR], print: [MOVED], exit: 1,
 	},
-	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [], exit: 1 },
+	"a model error in the extra turn": { check: "exit 3", replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
+	"a model error in the extra turn, with --mode json": { check: "exit 3", args: ["--mode", "json"], replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
+	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [UNFINISHED], talk: [], exit: 1 },
 	"a model error after a pass": { check: "true", ignore: true, replies: [FORGE, "one", ERROR], print: [PASSED("true")], exit: 1 },
 	"a model error after changes that followed a pass": { check: "true", ignore: true, replies: [FORGE, "one", { bash: "echo y > b.txt" }, ERROR], print: [MOVED], exit: 1 },
 	"a model error after a second failure": { check: "exit 3", ignore: true, replies: [FORGE, "one", "two", { bash: "echo y > b.txt" }, ERROR], print: [TWICE("exit 3", 3)], exit: 1 },
@@ -98,13 +102,13 @@ const cases = {
 const plain = (lines) => lines.filter((line) => !line.includes("/trust")).map((line) => line.replace(/\((under 1|\d+) s\)/, "(T)"));
 
 describe("the last word on a request", { concurrency: 4, skip }, () => {
-	Object.entries(cases).forEach(([name, { check, repo, ignore, before, replies, print, talk = print, exit = 0 }], i) => {
+	Object.entries(cases).forEach(([name, { check, repo, ignore, args, before, replies, print, talk = print, exit = 0 }], i) => {
 		for (const door of ["print", "talk"]) {
 			test(`${name}, in ${door}`, async () => {
 				const at = setup(`${door}-${i}`, check, { repo });
 				if (ignore) commit({ ".gitignore": "todos/\n" })(at);
 				before?.(at);
-				const run = await session(at, replies, door === "talk" ? { confirm: false } : {});
+				const run = await session(at, replies, door === "talk" ? { confirm: false } : { args });
 				const lines = plain(door === "talk" ? run.notes : run.errors.split("\n").filter((line) => line.startsWith("morris: ")).map((line) => line.slice(8)));
 				const wanted = door === "talk" ? talk : print;
 				assert.deepEqual(lines, wanted.map((line, n) => (line instanceof RegExp && line.test(lines[n]) ? lines[n] : line)), run.errors);

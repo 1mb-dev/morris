@@ -171,6 +171,9 @@ export default function (pi) {
 	});
 
 	pi.on("agent_settled", async (_event, ctx) => {
+		verdict ??= handedBack
+			? { failed: true, text: "not done: the project's check did not pass, and the run did not finish" }
+			: { printOnly: true, text: "not checked: the run did not finish" };
 		await giveVerdict(ctx);
 		const now = await fingerprint();
 		if (now) pi.appendEntry(TREE, now);
