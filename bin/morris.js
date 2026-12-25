@@ -41,6 +41,11 @@ function refuse(args) {
 const has = (args, ...flags) => flags.some((flag) => args.includes(flag));
 // Pi's own commands, which start no agent.
 const isCommand = (args) => ["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"].includes(args[0]) || has(args, "--list-models", "--export");
+const isRpc = (args) => args.includes("--mode") && args[args.indexOf("--mode") + 1] === "rpc";
+// Pi ends a talk with a resume line of its own, which starts it without the box.
+const talks = (args) => process.stdin.isTTY && process.stdout.isTTY && !isCommand(args) && !has(args, "--print", "-p", "--mode", "--no-session");
+const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
+const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${quoted(process.argv[1])}`);
 
 async function check(box, playbook) {
 	const problems = (await Promise.all([checkBox(box), checkPlaybook(box, playbook)])).flat();
@@ -49,41 +54,48 @@ async function check(box, playbook) {
 }
 
 function start(box, args) {
-	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
-	const piped = !process.stdin.isTTY && ["--print", "-p"].some((flag) => args.includes(flag)) && !args.includes("rpc");
-	const child = spawn(program, all, { cwd: box.cwd ?? process.cwd(), env: boxEnv(box), stdio: [piped ? "pipe" : "inherit", "inherit", "inherit"] });
-	if (piped) feed(child.stdin);
+	const [program, rest] = boxed(profile(box), [process.execPath, box.pi.cli, ...args]);
+	const piped = !process.stdin.isTTY && !isCommand(args) && !isRpc(args);
+	const child = spawn(program, rest, { cwd: box.cwd ?? process.cwd(), env: boxEnv(box), stdio: [piped ? "pipe" : "inherit", "inherit", "inherit"] });
+	const fed = !piped || feed(child);
 	// The terminal sends Ctrl+C to both; Pi decides what it means.
 	process.on("SIGINT", () => {});
 	for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
 	return new Promise((resolve, reject) => {
 		child.on("error", reject);
-		child.on("close", (code, signal) => {
+		child.on("close", async (code, signal) => {
 			if (piped) process.stdin.destroy(); // still open, it would keep morris running
 			if (talks(args) && readdirSync(box.state.sessions).some((name) => name.endsWith(".jsonl"))) console.log(`To go on in the box: ${command()} -c`);
-			resolve(code ?? 128 + constants.signals[signal]);
+			resolve((await fed) ? code ?? 128 + constants.signals[signal] : 1);
 		});
 	});
 }
 
 // Pi waits for the end of stdin before it starts on a job. A program that calls morris may leave it
-// open and never write to it.
-function feed(input) {
-	const wait = setTimeout(() => {
-		console.error(`morris: nothing came in on stdin for ${STDIN_MS / 1000} seconds, so the job starts without it`);
-		process.stdin.destroy();
-		input.end();
-	}, STDIN_MS);
-	for (const event of ["data", "end", "error"]) process.stdin.once(event, () => clearTimeout(wait));
-	input.on("error", () => {}); // Pi may end before it has read everything
-	input.on("close", () => clearTimeout(wait));
-	process.stdin.pipe(input);
+// open and never write to it. Pi has not asked the model for anything by then, so it can be stopped.
+// False if the job was stopped.
+function feed(child) {
+	return new Promise((resolve) => {
+		const wait = setTimeout(() => {
+			console.error(`morris: stdin is open and nothing came in for ${STDIN_MS / 1000} seconds, so the job did not start. If it needs no input, add </dev/null`);
+			child.kill();
+			resolve(false);
+		}, STDIN_MS);
+		const go = () => {
+			clearTimeout(wait);
+			resolve(true);
+		};
+		for (const event of ["data", "end"]) process.stdin.once(event, go);
+		process.stdin.once("error", (error) => {
+			go();
+			console.error(`morris: stdin could not be read: ${error.message}`);
+			child.stdin.end();
+		});
+		child.stdin.on("error", () => {}); // Pi may end before it has read everything
+		child.on("close", go);
+		process.stdin.pipe(child.stdin);
+	});
 }
-
-// Pi ends a talk with a resume line of its own, which starts it without the box.
-const talks = (args) => process.stdin.isTTY && process.stdout.isTTY && !["--print", "-p", "--mode", "--version", "-v", "--help", "-h"].some((flag) => args.includes(flag));
-const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
-const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${quoted(process.argv[1])}`);
 
 // Empty if the provider can be used.
 function signIn(box, provider) {

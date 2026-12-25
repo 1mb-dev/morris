@@ -117,15 +117,16 @@ describe("a start", { concurrency: 3, skip }, () => {
 		}
 	});
 
-	for (const [name, sent, ends, seen, said] of [
-		["stays open and silent", "", false, "hello", /^morris: nothing came in on stdin/m],
-		["brings text", "PIPED TEXT", true, "PIPED TEXT", /^(?!.*nothing came in)/s],
-		["is closed", "", true, "hello", /^(?!.*nothing came in)/s],
+	for (const [name, job, sent, ends, seen] of [
+		["stays open and silent", ["--print", "hello"], "", false],
+		["stays open and silent, with no --print", ["hello"], "", false],
+		["brings text", ["-p", "hello"], "PIPED TEXT", true, "PIPED TEXT"],
+		["is closed", ["--print", "hello"], "", true, "hello"],
 	]) {
-		test(`a print job whose stdin ${name} runs`, async () => {
-			const at = setup(`stdin-${name.replaceAll(" ", "-")}`, "true");
+		test(`a job whose stdin ${name} ${seen ? "runs" : "is stopped before it costs anything"}`, async () => {
+			const at = setup(`stdin-${name.replaceAll(/\W+/g, "-")}`, "true");
 			const { stub, state } = await scripted(at, ["ALPHA"]);
-			const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--print", "hello"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 40_000 });
+			const child = spawn(process.execPath, [MORRIS, "--no-mcp", ...job], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
 			let out = "";
 			let errors = "";
 			child.stdout.on("data", (data) => (out += data));
@@ -134,11 +135,46 @@ describe("a start", { concurrency: 3, skip }, () => {
 			if (ends) child.stdin.end();
 			const code = await new Promise((resolve) => child.on("close", resolve));
 			stub.close();
+			if (!seen) {
+				assert.deepEqual([code, out, stub.requests.length], [1, "", 0], errors);
+				assert.match(errors, /^morris: stdin is open and nothing came in for 5 seconds, so the job did not start\. .*<\/dev\/null$/m);
+				return;
+			}
 			assert.deepEqual([code, out.trim()], [0, "ALPHA"], errors);
 			assert.match(JSON.stringify(stub.requests[0].messages.at(-1)), new RegExp(seen));
-			assert.match(errors, said);
 		});
 	}
+
+	test("rpc keeps its stdin, however long nothing comes", async () => {
+		const at = setup("rpc", "true");
+		const { stub, state } = await scripted(at, []);
+		const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--mode", "rpc"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
+		const said = new Promise((resolve) => child.stdout.on("data", (data) => String(data).includes('"get_state"') && resolve(true)));
+		setTimeout(() => child.stdin.write('{"type":"get_state","id":"late"}\n'), 14_000);
+		assert.equal(await said, true);
+		child.stdin.end();
+		await new Promise((resolve) => child.on("close", resolve));
+		stub.close();
+	});
+
+	test("without a key a job stops with the command to sign in", () => {
+		const at = setup("no-key", "true");
+		const { status, stdout, stderr } = morris(at, "--print", "job");
+		assert.deepEqual([status, stdout], [1, ""]);
+		assert.match(stderr, /^morris: not signed in to deepseek\./);
+	});
+
+	test("signing in works with nothing else in place, and the agent cannot do it", async () => {
+		const at = setup("sign-in", "true");
+		const script = `set timeout 40\nspawn {${process.execPath}} {${MORRIS}} auth login deepseek --api-key\nexpect -re {: $}\nsend "made-up\\r"\nexpect eof\nlassign [wait] a b c code\nexit $code\n`;
+		const env = { HOME: at.base, TERM: "xterm-256color" };
+		const login = spawnSync("/usr/bin/expect", ["-c", script], { cwd: at.base, encoding: "utf8", env: { ...process.env, ...env, MORRIS_DIR: join(at.base, "state") } });
+		assert.equal(login.status, 0, login.stdout);
+		assert.match(run(at, ["auth", "check", "--provider", "deepseek"], env).stdout, /^ready/m);
+		assert.match(run(at, ["check"]).stdout, /^signed in to deepseek$/m);
+	});
+
+
 
 	test("a check is read only from a plain file in the project", () => {
 		const at = setup("odd-files");
@@ -153,21 +189,7 @@ describe("a start", { concurrency: 3, skip }, () => {
 		assert.equal(status, 1);
 		assert.match(stderr, /^morris: .*Makefile is no plain file inside the project.*git config morris\.check/);
 	});
-	test("without a key a job stops with the command to sign in", () => {
-		const at = setup("no-key", "true");
-		const { status, stdout, stderr } = morris(at, "--print", "job");
-		assert.deepEqual([status, stdout], [1, ""]);
-		assert.match(stderr, /^morris: not signed in to deepseek\./);
-	});
-	test("signing in works with nothing else in place, and the agent cannot do it", async () => {
-		const at = setup("sign-in", "true");
-		const script = `set timeout 40\nspawn {${process.execPath}} {${MORRIS}} auth login deepseek --api-key\nexpect -re {: $}\nsend "made-up\\r"\nexpect eof\nlassign [wait] a b c code\nexit $code\n`;
-		const env = { HOME: at.base, TERM: "xterm-256color" };
-		const login = spawnSync("/usr/bin/expect", ["-c", script], { cwd: at.base, encoding: "utf8", env: { ...process.env, ...env, MORRIS_DIR: join(at.base, "state") } });
-		assert.equal(login.status, 0, login.stdout);
-		assert.match(run(at, ["auth", "check", "--provider", "deepseek"], env).stdout, /^ready/m);
-		assert.match(run(at, ["check"]).stdout, /^signed in to deepseek$/m);
-	});
+
 	test("leaving a talk names the way back into the box, last", async () => {
 		const at = setup("leaving", "true");
 		const { stub, state } = await scripted(at, ["ALPHA"]);
