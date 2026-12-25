@@ -78,7 +78,8 @@ function feed(input) {
 
 // Pi ends a talk with a resume line of its own, which starts it without the box.
 const talks = (args) => process.stdin.isTTY && process.stdout.isTTY && !["--print", "-p", "--mode", "--version", "-v", "--help", "-h"].some((flag) => args.includes(flag));
-const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${process.argv[1]}`);
+const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
+const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node ${quoted(process.argv[1])}`);
 
 const signedIn = (box, provider) => {
 	const [program, all] = boxed(profile(box), [process.execPath, box.pi.cli, "auth", "check", "--provider", provider]);
@@ -129,8 +130,8 @@ async function main(args) {
 	writeSetup(state, playbook);
 	if (args[0] === "budget") return budget(box, playbook);
 	const found = findCheck(project, git(project, "config", "--local", "--no-includes", "morris.check"));
-	if (found?.command === "npm test" && !npmWorks(box)) {
-		throw new Error(`the project's check is \`npm test\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);
+	if (/\bnp[mx]\b/.test(found?.command) && !npmWorks(box)) {
+		throw new Error(`the project's check is \`${found.command}\`, and the box cannot read the npm that came with ${process.execPath}. Start morris with a Node from Homebrew: brew install node`);
 	}
 	if (!(await check(box, playbook))) return 1;
 	if (args[0] !== "check") return start(box, args);

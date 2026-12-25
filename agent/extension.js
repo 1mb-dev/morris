@@ -33,7 +33,7 @@ function stamp(path) {
 export default function (pi) {
 	// Not thrown: Pi would answer an extension that fails to load with advice to start without any.
 	if (!inBox()) {
-		console.error("morris: this would start the agent outside the box, so it does not start. From the project's folder, run morris -c to go on with its last session.");
+		console.error("morris: this would start the agent outside the box, so it does not start. To go on with the last session, run morris -c in the folder it was in.");
 		process.exit(1);
 	}
 	addFreshReview(pi, () => root, say);

@@ -52,10 +52,13 @@ test("everything that is missing is told at once, with a command for each", () =
 	const at = setup("missing");
 	const { status, stderr } = run(at, [], { HOME: at.base, PATH: `node_modules/.bin:${process.env.PATH}` });
 	assert.equal(status, 1);
-	assert.match(stderr, /^morris: the playbook is not installed\. Install it: git clone \S+ ~\/playbook && ~\/playbook\/scripts\/install\.sh --target agents$/m);
+	assert.match(stderr, /^morris: the playbook is not installed\. Install it: git clone \S+ ~\/playbook && ~\/playbook\/scripts\/install\.sh --target agents /m);
 	assert.match(stderr, /^morris: your PATH has "node_modules\/\.bin"/m);
 	const second = run(at, [], { HOME: at.base });
 	assert.equal(second.stderr.split("\n").filter(Boolean).length, 2, second.stderr);
+	const named = join(at.base, "morris");
+	symlinkSync(MORRIS, named);
+	assert.match(spawnSync(process.execPath, [named], { cwd: at.project, encoding: "utf8", env: { ...process.env, HOME: at.base, MORRIS_DIR: join(at.base, "state") } }).stderr, /: morris auth login deepseek --api-key$/m);
 	assert.match(second.stderr, /^morris: not signed in to deepseek\. .*: node \S+ auth login deepseek --api-key$/m);
 });
 
