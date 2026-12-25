@@ -78,9 +78,9 @@ const cases = {
 	"a link to itself left by the agent": { check: "exit 3", replies: [{ bash: "ln -s loop loop; echo x > a.txt" }], print: [TWICE("exit 3", 3)], exit: 1 },
 	"a link to itself left by the check": { check: "test -f n && ln -s loop loop; touch n; exit 3", replies: [WORK], print: [TWICE("test -f n && ln -s loop loop; touch n; exit 3", 3)], exit: 1 },
 	"a check that cannot be read": { before: commit({ Makefile: "test:\n\ttrue\n" }), replies: [{ bash: "rm Makefile; mkdir Makefile; touch Makefile/x" }], print: [/^not done: the check could not be run: "EISDIR/], exit: 1 },
-	"a forge record that cannot be read": {
-		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s nowhere todos/done/forge-x.md` }],
-		print: [/^forge: the record could not be looked for: "ENOENT/, PASSED("true")],
+	"a dead link where a forge record would be": {
+		check: "true", ignore: true, replies: [{ bash: `${FORGE.bash}; mkdir -p todos/done; ln -s nowhere todos/done/forge-x.md` }, "one", { bash: RECORD }],
+		print: [FINDERS, PASSED("true")],
 	},
 	"a cut reply before the forge record was asked for": { check: "true", ignore: true, replies: [FORGE, { cut: "half" }, { bash: RECORD }], print: [CUT], exit: 1 },
 	"a failing check that is then removed": {
@@ -94,6 +94,7 @@ const cases = {
 		before: commit({ ".gitignore": "todos/\n", Makefile: "test:\n\ttest -f ok\n" }), replies: [FORGE, "one", { bash: "touch ok" }, "two", { bash: `${RECORD}; rm Makefile` }],
 		print: [CHANGED("test:\n\ttest -f ok"), FINDERS, "not checked: the project's check is gone"], talk: [CHANGED("test:\n\ttest -f ok"), FINDERS],
 	},
+	"a cut reply with its forge record written": { check: "true", ignore: true, replies: [FORGE, { bash: RECORD }, { cut: "half" }], print: [FINDERS, CUT], exit: 1 },
 	"a model error in the extra turn": { check: "exit 3", replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
 	"a model error in the extra turn, with --mode json": { check: "exit 3", args: ["--mode", "json"], replies: [WORK, "done", ERROR], print: [DIED], exit: 1 },
 	"a model error after work": { check: "true", replies: [WORK, ERROR], print: [UNFINISHED], talk: [], exit: 1 },

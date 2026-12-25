@@ -20,12 +20,17 @@ export function opened(entries) {
 export const unopenedFinders = (files) => (files.has("pb-forge") ? FINDERS.filter((name) => !files.has(name)) : []);
 
 // A record counts whichever deliverable it is for, which morris cannot tell. An archived one
-// counts only if it was moved there after `since`, or every arc after the first would pass.
+// counts only if it was moved there after `since`, or every arc after the first would pass. An
+// archived one that cannot be read does not count.
 export function hasRecord(root, since) {
-	const list = (dir) => {
-		const path = join(root, dir);
-		return statSync(path, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(path).map((file) => join(path, file)) : [];
+	const attempt = (read, otherwise) => {
+		try {
+			return read();
+		} catch {
+			return otherwise;
+		}
 	};
+	const list = (dir) => attempt(() => readdirSync(join(root, dir)).map((file) => join(root, dir, file)), []);
 	return list("todos/forge").some((file) => file.endsWith(".md"))
-		|| list("todos/done").some((file) => /\/forge-[^/]*\.md$/.test(file) && statSync(file).ctimeMs > since);
+		|| list("todos/done").some((file) => /\/forge-[^/]*\.md$/.test(file) && attempt(() => statSync(file).ctimeMs > since, false));
 }

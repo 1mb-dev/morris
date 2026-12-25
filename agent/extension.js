@@ -259,6 +259,7 @@ export default function (pi) {
 		if (!hasRecord(root, began) && !entries.some((entry) => entry.customType === RECORD)) {
 			forgeWork = true; // the notice below still has to cover it
 			hasBuilt = didBuild;
+			if (cut) return undefined; // it cannot be given again, which is what the request asks for
 			return "You opened pb-forge, and it has no record: there is no file for this deliverable under todos/forge/. Write it now, as pb-forge describes it, and see that git ignores todos/. Do nothing else. Then end with your last message again, its questions included.";
 		}
 		if (!didBuild) return undefined;
@@ -289,13 +290,7 @@ export default function (pi) {
 			if (failure) return hand("morris-check", failure);
 			await settle();
 		}
-		// A reply that was cut cannot be given again, which is what the request asks for.
-		let request;
-		try {
-			request = !cut && checkForge(ctx);
-		} catch (error) {
-			say(ctx, `forge: the record could not be looked for: ${JSON.stringify(error.message)}`);
-		}
+		const request = checkForge(ctx);
 		if (request) return hand(RECORD, request);
 		if (cut && !verdict?.failed) verdict = { failed: true, text: "not done: the agent's reply was cut off" };
 		verdict ??= { printOnly: true, text: `not checked: ${now === undefined ? "nothing changed" : "git sees no new change"}` };
