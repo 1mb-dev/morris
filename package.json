@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The engineering playbook in a small context, on the Pi coding agent, boxed to one project",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "morris": "bin/morris.js"
