@@ -15,6 +15,9 @@ const CHECK_TIMEOUT_MS = 300_000;
 const TREE = "morris-tree";
 const RECORD = "morris-record";
 
+// Text the agent may have written, as one line: a line break in it could pass for a notice of ours.
+const quote = (text) => JSON.stringify(text).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "?");
+
 export default function (pi) {
 	addFreshReview(pi, () => root, say);
 	addPipefail(pi);
@@ -150,7 +153,7 @@ export default function (pi) {
 	async function checkWork(ctx) {
 		const found = await findCheck();
 		if (known && found?.text !== known.text) {
-			say(ctx, `the project's check changed. It was: ${known.text}. It is now: ${found?.text ?? "gone"}`);
+			say(ctx, `the project's check changed. It was: ${quote(known.text)}. It is now: ${found ? quote(found.text) : "gone"}`);
 		}
 		known = found;
 		if (!found) return undefined;
