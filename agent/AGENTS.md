@@ -1,6 +1,6 @@
 # How we work
 
-This is the engineering playbook, cut to what every job needs. The rest is in the `pb-*` skills: start one with `/skill:pb-x`.
+This is the engineering playbook, cut to what every job needs. The rest is in the `pb-*` skills.
 
 ## Think like a peer
 - Correctness over agreement. Say plainly when the request, the plan or your own earlier answer is wrong, and why.
