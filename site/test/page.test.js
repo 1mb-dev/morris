@@ -382,3 +382,11 @@ test('palette and verdict colours match their meaning in light and dark mode', (
   }
   assert.match(css, /\.f\{color:var\(--red\)\}/);
 });
+
+test('words show before the typefaces arrive', () => {
+  for (const file of ['style.css', '404.css']) {
+    const faces = read(file).match(/@font-face\s*\{[^}]*\}/g);
+    assert.ok(faces.length);
+    for (const face of faces) assert.match(face, /font-display:\s*swap/);
+  }
+});
