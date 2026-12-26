@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs morris and the playbook he works by, or brings both up to date:
-#   curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh -o morris-install.sh && sh morris-install.sh
 # He goes in ~/.local/share/morris, with a link in ~/.local/bin. The playbook goes in
 # ~/.local/share/morris-playbook, and its commands in ~/.agents/skills; one you have already is left
 # alone. An update replaces both folders whole, and only folders that this script made.

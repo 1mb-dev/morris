@@ -11,7 +11,7 @@ Good for a bug you can reproduce, a missing test, a small flag or script, a ques
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh -o morris-install.sh && sh morris-install.sh
 ```
 
 Needs git and Node 22.19 or later. The [script](install.sh) installs morris and, if you have none, the playbook. Run it again to update. An update replaces both folders whole, so keep no changes of your own in them.
