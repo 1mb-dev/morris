@@ -383,7 +383,7 @@ test('dash pipefail explains Ubuntu 24.04 and 26.04 and offers a change that wor
   const answer = judge(step, 'package', 'npm test');
   assert.equal(answer.verdict, 'can');
   assert.match(answer.reason, /Ubuntu 24\.04/);
-  assert.match(answer.reason, /macOS/);
+  assert.doesNotMatch(answer.reason, /macOS/);
   assert.match(answer.reason, /exit 2 before `npm test` runs/);
   assert.match(answer.reason, /even when the check passes/);
   assert.match(answer.reason, /Ubuntu 26\.04/);
@@ -714,4 +714,85 @@ test('multiple package.json scripts with a broken one report the parse error', (
 test('exit $var reads numeric and unset status assignments', () => {
   assert.equal(verdict('npm test\nstatus=0\nexit $status', 'package', 'npm test'), 'cannot');
   assert.equal(verdict('npm test\nunset status\nexit $status', 'package', 'npm test'), 'cannot');
+});
+
+test('a small paste that explodes in size returns Can\'t tell quickly', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const checkUrl = new URL('../public/check.js', import.meta.url).href;
+  const script = `
+    import { judge } from ${JSON.stringify(checkUrl)};
+    const grepStep = 'npm test' + ' | grep x'.repeat(24);
+    const ifStep = Array.from({ length: 16 }, (_, i) =>
+      'if [ -z "$X' + (i + 1) + '" ]; then X' + (i + 1) + '=""; fi').join('\\n') + '\\nnpm test';
+    for (const step of [grepStep, ifStep]) {
+      const answer = judge(step, 'github', 'npm test');
+      console.log(answer.verdict, answer.reason);
+    }
+  `;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 2000,
+  });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, run.stderr);
+  const lines = run.stdout.trim().split('\n');
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.equal(line, "unknown The step is too complex to check.");
+  }
+});
+
+test('return inside a called function carries its failure to the step', () => {
+  for (const step of [
+    'check() {\n  npm test || return 1\n}\ncheck',
+    'check() { npm test || return 1; }\ncheck',
+  ]) {
+    for (const place of PLACES) {
+      assert.equal(verdict(step, place, 'npm test'), 'can', `${place}: ${step}`);
+    }
+  }
+});
+
+test('redirections after groups and compound commands parse', () => {
+  const steps = [
+    '{ npm test; } >> out.md',
+    'if true; then npm test; fi >> out.md',
+    'for x in a; do npm test; done >> out.md',
+  ];
+  for (const step of steps) {
+    assert.equal(parseProblem(step), null, step);
+    assert.deepEqual(commands(step), step.startsWith('if') ? ['true', 'npm test'] : ['npm test'], step);
+    assert.equal(verdict(step, 'github', 'npm test'), 'can', step);
+  }
+  assert.equal(parseProblem('while false; do npm test; done >> out.md'), null);
+  assert.equal(verdict('while false; do npm test; done >> out.md', 'github', 'npm test'), 'cannot');
+});
+
+test('return only exits the function state, not sibling states or subshells', () => {
+  for (const place of PLACES) {
+    assert.equal(
+      verdict('check() {\n  if [ -z "$X" ]; then return 0; fi\n  npm test\n}\ncheck', place, 'npm test'),
+      'unknown',
+      place,
+    );
+    assert.equal(
+      verdict('check() {\n  if [ -z "$X" ]; then npm test; else return 0; fi\n}\ncheck', place, 'npm test'),
+      'unknown',
+      place,
+    );
+  }
+  assert.equal(verdict('check() {\n  ( return 0 )\n  npm test\n}\ncheck', 'github', 'npm test'), 'can');
+});
+
+test('top-level return ends a dash script and compound redirection targets are checked for expressions', () => {
+  assert.equal(verdict('return 0\nnpm test', 'package', 'npm test'), 'cannot');
+  const step = 'npm test\n{ echo ok; } > "${{ github.event.inputs.log }}"';
+  assert.equal(verdict(step, 'package', 'npm test'), 'unknown');
+  assert.match(reason(step, 'package', 'npm test'), /\$\{\{ github\.event\.inputs\.log \}\}/);
+});
+
+test('wait for status after npm test stays can', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('set +e\nnpm test\nstatus=$?\nexit $status', place, 'npm test'), 'can', place);
+  }
 });

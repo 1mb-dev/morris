@@ -4,6 +4,31 @@
 const PASS = 0;
 const FAIL = 1;
 const MAX_NESTING = 100;
+const MAX_WORK = 20000;
+let activeBudget = null;
+
+class WorkLimitError extends Error {}
+
+function spendWork(amount = 1) {
+  if (!activeBudget) return;
+  activeBudget.used += amount;
+  if (activeBudget.used > activeBudget.limit) throw new WorkLimitError();
+}
+
+function withWorkBudget(fn) {
+  const previous = activeBudget;
+  activeBudget = { used: 0, limit: MAX_WORK };
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof WorkLimitError) {
+      return { verdict: 'unknown', reason: 'The step is too complex to check.' };
+    }
+    throw error;
+  } finally {
+    activeBudget = previous;
+  }
+}
 
 const BASE_OPTIONS = {
   github: { shell: 'bash', errexit: true, pipefail: false },
@@ -43,6 +68,7 @@ function nodeHasExpression(node) {
   if (Array.isArray(node)) return node.some(nodeHasExpression);
   if (node.type === 'simple') return node.wordTokens.some(tokenHasExpression);
   if (node.type === 'conditional') return node.tokens.some(tokenHasExpression);
+  if (Array.isArray(node.redirs) && node.redirs.some((redir) => tokenHasExpression(redir.target))) return true;
   switch (node.type) {
     case 'list':
       return node.items.some(nodeHasExpression);
@@ -1062,10 +1088,26 @@ class Parser {
     }
     this.depth++;
     try {
-      return this.parseCommandInner(token);
+      const node = this.parseCommandInner(token);
+      return this.parseTrailingRedirs(node);
     } finally {
       this.depth--;
     }
+  }
+
+  parseTrailingRedirs(node) {
+    while (this.peek()?.type === 'redir') {
+      const op = this.advance();
+      const target = this.peek();
+      if (!target || target.type !== 'word') {
+        throw new ParseError(`redirection \`${op.raw}\` has no target`, op.position);
+      }
+      this.advance();
+      if (!node.redirs) node.redirs = [];
+      node.redirs.push({ op: op.raw, target });
+      if (this.collect) this.noteWords([target]);
+    }
+    return node;
   }
 
   parseCommandInner(token) {
@@ -1665,6 +1707,7 @@ function outcome(code, env, flags = {}) {
     code,
     fatal: Boolean(flags.fatal),
     exempt: Boolean(flags.exempt),
+    returned: Boolean(flags.returned),
     env,
   };
 }
@@ -1673,7 +1716,8 @@ function dedupeOutcomes(list) {
   const seen = new Set();
   const out = [];
   for (const item of list) {
-    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${envStateKey(item.env)}`;
+    spendWork(1);
+    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${item.returned ? 1 : 0}|${envStateKey(item.env)}`;
     if (!seen.has(key)) {
       seen.add(key);
       out.push(item);
@@ -1697,6 +1741,7 @@ function codeSet(outcomes) {
 }
 
 function evalNode(node, env, ctx, chosen) {
+  spendWork(1);
   if (ctx.missing && node.type !== 'list' && nodeHasExpression(node)) {
     ctx.missing.touched = true;
   }
@@ -1741,10 +1786,11 @@ function evalList(node, env, ctx, chosen) {
   for (const item of node.items) {
     const nextStates = [];
     for (const state of states) {
+      spendWork(1);
       const itemCtx = { ...ctx, lastCode: state.code };
       const outcomes = evalNode(item, state.env, itemCtx, chosen);
       for (const itemOutcome of outcomes) {
-        if (itemOutcome.fatal) ended.push(itemOutcome);
+        if (itemOutcome.fatal || itemOutcome.returned) ended.push(itemOutcome);
         else nextStates.push(itemOutcome);
       }
     }
@@ -1768,7 +1814,7 @@ function evalAndOr(node, env, ctx, chosen) {
     chosen,
   );
   for (const item of firstOutcomes) {
-    if (item.fatal) terminal.push(item);
+    if (item.fatal || item.returned) terminal.push(item);
     else states.push({ ...item, computed: item.code === 0 });
   }
 
@@ -1795,7 +1841,7 @@ function evalAndOr(node, env, ctx, chosen) {
         chosen,
       );
       for (const item of outcomes) {
-        if (item.fatal) nextTerminal.push(item);
+        if (item.fatal || item.returned) nextTerminal.push(item);
         else nextStates.push({ ...item, computed: true });
       }
     }
@@ -1808,6 +1854,7 @@ function evalAndOr(node, env, ctx, chosen) {
       code: state.code,
       fatal: state.fatal,
       exempt: state.exempt,
+      returned: state.returned,
       env: state.env,
     });
   }
@@ -1845,6 +1892,7 @@ function evalPipeline(node, env, ctx, chosen) {
     const next = [];
     for (const combo of combos) {
       for (const code of componentCodes[index]) {
+        spendWork(1);
         next.push({ codes: [...combo.codes, code] });
       }
     }
@@ -1897,6 +1945,10 @@ function evalSimple(node, env, ctx, chosen) {
 
   if (name === 'exit') {
     return evalExit(node, env, ctx);
+  }
+
+  if (name === 'return') {
+    return evalReturn(node, env, ctx);
   }
 
   if (name === 'wait') {
@@ -2086,6 +2138,30 @@ function evalAssignment(node, env, ctx, chosen) {
   return applyErrexit(dedupeOutcomes(results), ctx);
 }
 
+function evalReturn(node, env, ctx) {
+  const word = node.words[1];
+  let code;
+  if (!word) {
+    code = ctx.lastCode === FAIL ? FAIL : PASS;
+  } else if (wordIsStatus(word)) {
+    code = ctx.lastCode === FAIL ? FAIL : PASS;
+  } else if (word.staticValue !== null && /^\d+$/.test(word.staticValue)) {
+    code = Number(word.staticValue) === 0 ? PASS : FAIL;
+  } else {
+    const varName = variableNameFromToken(word);
+    if (varName && env.statusVars.has(varName)) {
+      const saved = env.statusVars.get(varName);
+      if (saved === null) code = ctx.lastCode === FAIL ? FAIL : PASS;
+      else code = saved === FAIL ? FAIL : PASS;
+    } else {
+      code = FAIL;
+    }
+  }
+  if (ctx.inFunction) return [outcome(code, env, { returned: true })];
+  if (env.shell === 'dash') return [outcome(code, env, { fatal: true })];
+  return [outcome(code, env)];
+}
+
 function evalExit(node, env, ctx) {
   const word = node.words[1];
   let code;
@@ -2180,7 +2256,7 @@ function evalIf(node, env, ctx, chosen) {
         chosen,
       );
       for (const cond of condOutcomes) {
-        if (cond.fatal) {
+        if (cond.fatal || cond.returned) {
           results.push(cond);
           continue;
         }
@@ -2231,7 +2307,7 @@ function evalWhile(node, env, ctx, chosen) {
   );
   const results = [];
   for (const cond of condOutcomes) {
-    if (cond.fatal) {
+    if (cond.fatal || cond.returned) {
       results.push(cond);
       continue;
     }
@@ -2242,7 +2318,7 @@ function evalWhile(node, env, ctx, chosen) {
     }
     const bodyOutcomes = evalNode(node.body, cond.env, { ...ctx, lastCode: cond.code }, chosen);
     for (const body of bodyOutcomes) {
-      if (body.fatal) results.push(body);
+      if (body.fatal || body.returned) results.push(body);
       else results.push(outcome(body.code, body.env, { exempt: body.exempt }));
     }
   }
@@ -2274,7 +2350,7 @@ function evalFor(node, env, ctx, chosen) {
     for (const state of states) {
       const outcomes = evalNode(node.body, state.env, { ...ctx, lastCode: state.code }, chosen);
       for (const item of outcomes) {
-        if (item.fatal) ended.push(item);
+        if (item.fatal || item.returned) ended.push(item);
         else nextStates.push(item);
       }
     }
@@ -2297,7 +2373,7 @@ function evalCase(node, env, ctx, chosen) {
       const bodyOutcomes = evalNode(arm.body, startEnv, ctx, chosen);
       const results = [];
       for (const item of bodyOutcomes) {
-        if (item.fatal) {
+        if (item.fatal || item.returned) {
           results.push(item);
         } else if (arm.terminator === ';&') {
           results.push(...runFrom(index + 1, true, item.env));
@@ -2367,7 +2443,7 @@ function evalFunctionDefinition(node, env, ctx, chosen) {
 function evalFunctionCall(name, node, env, ctx, chosen) {
   const body = env.functions.get(name);
   if (!body) return [outcome(PASS, env)];
-  const outcomes = evalNode(body, env, ctx, chosen);
+  const outcomes = evalNode(body, env, { ...ctx, inFunction: true }, chosen);
   const results = [];
   for (const item of outcomes) {
     results.push({
@@ -3146,7 +3222,7 @@ function dashPipefailReason({ verdict, ast, chosen, place, source }) {
   else primary = relevant[0];
 
   const oldAlwaysFails = verdictForMode(source, place, chosen, false, false) === 'can';
-  const oldPart = `Older dash (Ubuntu 24.04, macOS) has no \`pipefail\`: \`${primary.command}\` stops with exit 2${primary.before ? ` before \`${chosen}\` runs` : ''}${oldAlwaysFails ? ', so the step fails even when the check passes' : ''}.`;
+  const oldPart = `Older dash (Ubuntu 24.04) has no \`pipefail\`: \`${primary.command}\` stops with exit 2${primary.before ? ` before \`${chosen}\` runs` : ''}${oldAlwaysFails ? ', so the step fails even when the check passes' : ''}.`;
 
   let effective = false;
   if (nearestScope.shell === 'dash' && sameBefore.length) {
@@ -3693,10 +3769,7 @@ function judgeSource(source, place, command) {
   });
 }
 
-export function judge(step, place, command) {
-  if (!Object.prototype.hasOwnProperty.call(BASE_OPTIONS, place)) {
-    throw new Error(`Unknown place: ${place}`);
-  }
+function judgeStep(step, place, command) {
   const unwrapped = unwrapStep(step);
   if (unwrapped.scripts) {
     if (typeof command !== 'string') {
@@ -3733,4 +3806,11 @@ export function judge(step, place, command) {
     return judgeSource(matches[0].source, place, command);
   }
   return judgeSource(unwrapped.source, place, command);
+}
+
+export function judge(step, place, command) {
+  if (!Object.prototype.hasOwnProperty.call(BASE_OPTIONS, place)) {
+    throw new Error(`Unknown place: ${place}`);
+  }
+  return withWorkBudget(() => judgeStep(step, place, command));
 }
