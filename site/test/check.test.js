@@ -395,6 +395,12 @@ test('dash pipefail explains Ubuntu 24.04 and 26.04 and offers a change that wor
   assert.equal(verdict(changed, 'github', 'npm test'), 'can');
 });
 
+test('the dash reason tells a Mac reader the truth', () => {
+  const said = reason('set -o pipefail; npm test | tee log.txt', 'package', 'npm test');
+  assert.match(said, /^Older dash \(Ubuntu 24\.04\) /);
+  assert.match(said, /Newer dash \(Ubuntu 26\.04\) and a Mac's `sh` have it, so the pipe fails/);
+});
+
 test('dash pipefail variants all get the same both-version reason and a working change', () => {
   const steps = [
     'set -eo pipefail; npm test | tee log.txt',
@@ -550,12 +556,12 @@ function crlf() {
 }
 
 test('wait only treats an expanded $! as the last background job', () => {
-  assert.equal(verdict("npm test & wait '$!'", 'github', 'npm test'), 'cannot');
+  assert.equal(verdict("npm test & wait '$!'", 'github', 'npm test'), 'unknown');
   assert.equal(verdict('npm test & wait "$!"', 'github', 'npm test'), 'can');
 });
 
 test('nesting depth is reported as a check limit, not a shell syntax error', () => {
-  const deep = '('.repeat(100) + 'echo hi' + ')'.repeat(100);
+  const deep = '( '.repeat(100) + 'echo hi' + ' )'.repeat(100);
   assert.equal(reason(deep, 'github', 'echo hi'), 'The step is nested too deeply to check.');
 });
 
@@ -724,7 +730,8 @@ test('a small paste that explodes in size returns Can\'t tell quickly', async ()
     const grepStep = 'npm test' + ' | grep x'.repeat(24);
     const ifStep = Array.from({ length: 16 }, (_, i) =>
       'if [ -z "$X' + (i + 1) + '" ]; then X' + (i + 1) + '=""; fi').join('\\n') + '\\nnpm test';
-    for (const step of [grepStep, ifStep]) {
+    console.log(judge(ifStep, 'github', 'npm test').verdict);
+    for (const step of [grepStep, grepStep + ' && true']) {
       const answer = judge(step, 'github', 'npm test');
       console.log(answer.verdict, answer.reason);
     }
@@ -736,7 +743,8 @@ test('a small paste that explodes in size returns Can\'t tell quickly', async ()
   assert.equal(run.error, undefined);
   assert.equal(run.status, 0, run.stderr);
   const lines = run.stdout.trim().split('\n');
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
+  assert.equal(lines.shift(), 'can');
   for (const line of lines) {
     assert.equal(line, "unknown The step is too complex to check.");
   }
@@ -795,4 +803,212 @@ test('wait for status after npm test stays can', () => {
   for (const place of PLACES) {
     assert.equal(verdict('set +e\nnpm test\nstatus=$?\nexit $status', place, 'npm test'), 'can', place);
   }
+});
+
+test('a function that returns a variable gives what the variable holds', () => {
+  const report = 'report() {\n  local rc=0\n  npm run report || rc=$?\n  return $rc\n}\n';
+  for (const place of PLACES) {
+    assert.equal(verdict(`${report}npm test || true\nreport`, place, 'npm test'), 'cannot', place);
+    assert.equal(verdict('f() { local rc=1; true; }\nrc=0\nnpm test || true\nf\nexit $rc', place, 'npm test'), 'cannot', place);
+    assert.equal(verdict('f() { rc=1; }\nrc=0\nnpm test || f\nexit $rc', place, 'npm test'), 'can', place);
+  }
+});
+
+test('a count of failures reaches the exit', () => {
+  for (const place of ['github', 'github-bash']) {
+    for (const raise of ['((failed+=1))', '((failed++)) || true', 'let failed+=1', 'failed=$((failed + 1))']) {
+      assert.equal(verdict(`set +e\nfailed=0\nnpm test || ${raise}\nexit $failed`, place, 'npm test'), 'can', raise);
+      assert.equal(verdict(`set +e\nfailed=0\nnpm run lint || ${raise}\nnpm test\nexit $failed`, place, 'npm test'), 'cannot', raise);
+    }
+  }
+  assert.equal(verdict('set +e\nnpm run lint; a=$?\nnpm test; b=$?\nexit $((a + b))', 'package', 'npm test'), 'can');
+});
+
+test('PIPESTATUS gives the first command of the last pipe', () => {
+  assert.equal(verdict('set +e\nnpm test | tee log.txt\nexit ${PIPESTATUS[0]}', 'github', 'npm test'), 'can');
+  assert.equal(verdict('npm test | tee log.txt\necho done\nexit ${PIPESTATUS[0]}', 'github', 'npm test'), 'cannot');
+});
+
+test('a saved status compared with zero decides', () => {
+  for (const place of PLACES) {
+    const start = 'code=0\nnpm test || code=$?\n';
+    assert.equal(verdict(`${start}if [ $code -ne 0 ]; then exit 1; fi`, place, 'npm test'), 'can', place);
+    assert.equal(verdict(`${start}if [ "$code" -eq 0 ]; then echo ok; fi`, place, 'npm test'), 'cannot', place);
+    assert.equal(verdict('set +e\nnpm test\nif [ $? -ne 0 ]; then exit 1; fi', place, 'npm test'), 'can', place);
+  }
+});
+
+test('a value the paste does not settle is never firm', () => {
+  for (const step of ['rc=0\nnpm test || rc=1\nsource ./env.sh\nexit $rc', 'rc=0\nnpm test || rc=$(cat code.txt)\nexit $rc', 'npm test &\nwait 12345']) {
+    assert.equal(verdict(step, 'github', 'npm test'), 'unknown', step);
+  }
+});
+
+test('a pasted workflow step is read by its keys', () => {
+  const cannot = [
+    '- run: |\n    npm test || true\n  if: always()',
+    '- run: >\n    npm test\n    || true\n  env:\n    CI: true',
+    '- name: Test\n  # flaky\n  run: npm test || true',
+    '- name: Test\n  env:\n    # quiet\n    CI: true\n  run: "npm test || true"',
+    '- name: Test\n  env:\n    LIST: |\n      run: npm run lint\n  run: |\n    npm test | tee log.txt',
+    'run: npm test\n  || true',
+    'run: |\n        npm test || true\n      env:\n        CI: true',
+  ];
+  for (const step of cannot) {
+    assert.deepEqual(commands(step).includes('npm test'), true, step);
+    assert.equal(verdict(step, 'github', 'npm test'), 'cannot', step);
+  }
+  assert.equal(verdict('- run: |\n    npm test && echo ok\n  working-directory: web', 'github-bash', 'npm test'), 'can');
+});
+
+test('a pasted shell: line is taken at its word', () => {
+  assert.equal(verdict('- run: npm test | tee log.txt\n  shell: bash', 'github', 'npm test'), 'can');
+  assert.equal(verdict('- run: npm test\n  shell: pwsh', 'github', 'npm test'), 'unknown');
+  const workflow = 'on: push\ndefaults:\n  run:\n    shell: bash\njobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm test | tee log.txt';
+  assert.deepEqual(commands(workflow), ['npm test', 'tee log.txt']);
+  assert.equal(verdict(workflow, 'github', 'npm test'), 'can');
+});
+
+test('a paste with several steps, or none, is not guessed at', () => {
+  assert.match(parseProblem('- run: npm ci\n- run: npm test || true'), /more than one `run:`/);
+  assert.match(parseProblem('- uses: actions/checkout@v4\n  with:\n    fetch-depth: 0'), /no `run:`/);
+  assert.deepEqual(commands('- run: npm ci\n- run: npm test'), []);
+});
+
+test('package.json is read as a line, a block or a whole file', () => {
+  for (const step of [
+    '"scripts": { "test": "npm test || true" }',
+    '"scripts": {\n  "test": "npm test || true"\n},',
+    '"scripts": {\n  "test": "npm test || true",',
+    '{\n  "name": "x",\n  "scripts": {\n    "build": "tsc",\n    "test": "npm test || true"\n  }\n}',
+  ]) {
+    assert.equal(verdict(step, 'package', 'npm test'), 'cannot', step);
+  }
+});
+
+test('PIPESTATUS is kept into and out of an if, a loop and a group', () => {
+  const pipe = 'npm test | tee log.txt\n';
+  for (const step of [
+    `${pipe}if [ \${PIPESTATUS[0]} -ne 0 ]; then\n  exit 1\nfi`,
+    `${pipe}if [[ \${PIPESTATUS[0]} != 0 ]]; then exit 1; fi`,
+    'if npm test | tee log.txt; then exit ${PIPESTATUS[0]}; fi',
+    `set +e\n${pipe}for i in 1; do exit \${PIPESTATUS[0]}; done`,
+    '{ npm test | tee log.txt; }\nexit ${PIPESTATUS[0]}',
+  ]) {
+    assert.equal(verdict(step, 'github', 'npm test'), 'can', step);
+  }
+  assert.equal(verdict('(npm test | tee log.txt)\nexit ${PIPESTATUS[0]}', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict(`${pipe}if [ \${PIPESTATUS[0]} -ne 0 ]; then echo bad; fi`, 'github', 'npm test'), 'cannot');
+});
+
+test('a function handed the check can turn its failure into a pass', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('run() { "$@" || true; }\nrun npm test', place, 'run npm test'), 'cannot', place);
+    assert.equal(verdict('run() { echo "+ $*"; "$@"; }\nrun npm test', place, 'run npm test'), 'can', place);
+    assert.equal(verdict('code=0\nrun() { "$@" || code=1; }\nrun npm test\nexit $code', place, 'run npm test'), 'can', place);
+  }
+});
+
+test('a command held in a variable is not guessed at', () => {
+  assert.equal(verdict('ok=true\nnpm test || ok=false\n$ok', 'github', 'npm test'), 'unknown');
+  assert.equal(verdict('npm test || true\nbash -c "$NEXT"', 'github', 'npm test'), 'unknown');
+});
+
+test('a function that calls itself gets an answer', () => {
+  const answer = judge('retry() { npm test && return 0; retry; }\nretry', 'github', 'npm test');
+  assert.ok(['can', 'cannot', 'unknown'].includes(answer.verdict));
+});
+
+test('dash has no ((...)), += or arrays', () => {
+  assert.equal(verdict('set +e\nnpm test\nif (( $? != 0 )); then exit 1; fi', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('((npm test) || true)', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('((npm test))', 'package', 'npm test'), 'can');
+});
+
+test('continue-on-error decides, on the step it belongs to', () => {
+  const answer = judge('- run: npm test\n  continue-on-error: true', 'github', 'npm test');
+  assert.equal(answer.verdict, 'cannot');
+  assert.match(answer.reason, /continue-on-error: true/);
+  assert.equal(verdict('- run: npm test\n  continue-on-error: false', 'github', 'npm test'), 'can');
+  assert.equal(verdict('- run: npm test\n  continue-on-error: ${{ matrix.new }}', 'github', 'npm test'), 'unknown');
+  assert.equal(verdict('- uses: a/b@v1\n  continue-on-error: true\n- run: npm test', 'github', 'npm test'), 'can');
+});
+
+test("another step's shell is not this step's", () => {
+  const other = '- uses: a/b@v1\n  with:\n    shell: bash\n';
+  const run = '- run: npm test | tee log.txt\n';
+  assert.equal(verdict(other + run, 'github', 'npm test'), 'cannot');
+  assert.equal(verdict(run + other, 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('name: Test\n        shell: bash\n        run: npm test | tee log.txt', 'github', 'npm test'), 'can');
+});
+
+test('a paste keeps its fences, quotes and neighbours out of the command', () => {
+  for (const step of ['```yaml\n- run: npm test || true\n```', '- run: "npm test ||\n    true"', '-\n  name: Test\n  run: npm test || true']) {
+    assert.equal(verdict(step, 'github', 'npm test'), 'cannot', step);
+  }
+  const step = '"test": "npm test || true"\n  },\n  "dependencies": {';
+  assert.deepEqual(commands(step), ['npm test', 'true']);
+});
+
+test('a wrapper that runs the check its own way is taken to fail with it', () => {
+  for (const place of PLACES) {
+    for (const body of ['docker compose exec app "$@"', 'timeout 60 "$@" || return 1', 'eval "$*"', '"$1" "$2"', 'if ! out=$("$@" 2>&1); then echo "$out"; exit 1; fi']) {
+      assert.equal(verdict(`run() { ${body}; }\nrun npm test`, place, 'run npm test'), 'can', body);
+    }
+    assert.equal(verdict('npm() { command npm "$@"; }\nnpm test', place, 'npm test'), 'can', place);
+  }
+});
+
+test('a function that calls itself inside $( ) gets an answer', () => {
+  const answer = judge('npm() { out=$(npm "$@"); echo "$out"; }\nnpm test', 'github', 'npm test');
+  assert.ok(['can', 'cannot', 'unknown'].includes(answer.verdict));
+});
+
+test('a blank line in a quoted run: is a line break', () => {
+  assert.equal(verdict("- run: 'npm test\n\n    npm run lint || true'", 'github', 'npm test'), 'can');
+  assert.equal(verdict("- run: 'npm test |\n    tee log.txt'", 'github', 'npm test'), 'cannot');
+});
+
+test("another job's defaults are not this job's", () => {
+  const job = (name, extra, run) => `  ${name}:\n${extra}    steps:\n      - run: ${run}\n`;
+  const shell = '    defaults:\n      run:\n        shell: bash\n';
+  const lint = '  lint:\n' + shell + '    uses: ./lint.yml\n';
+  const mine = job('test', '', 'npm test | tee log.txt');
+  assert.equal(verdict('jobs:\n' + lint + mine, 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('jobs:\n' + mine + lint, 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('jobs:\n' + job('test', shell, 'npm test | tee log.txt'), 'github', 'npm test'), 'can');
+});
+
+test('an escaped ${A[0]} is only text in dash', () => {
+  assert.equal(verdict('npm test || true; echo "costs \\${A[0]}"', 'package', 'npm test'), 'cannot');
+});
+
+test('a wrapper that loses the failure on the way cannot fail', () => {
+  for (const body of ['timeout 60 "$@" || true', 'local out=$("$@"); echo "$out"', 'name=$1; shift; "$@" || echo "$name failed"']) {
+    assert.equal(verdict(`run() { ${body}; }\nrun unit npm test`, 'github', 'run unit npm test'), 'cannot', body);
+  }
+  const step = 'run() { if [ -n "$V" ]; then "$@"; else "$@" || true; fi; }\nrun npm test';
+  assert.equal(verdict(step, 'github', 'run npm test'), 'unknown');
+});
+
+test('a wrapper that keeps a label or stores the command is not taken to fail', () => {
+  for (const place of PLACES) {
+    const labelled = 'step() {\n  name="$1"\n  shift\n  timeout 600 "$@" || echo "$name failed"\n}\nstep unit npm test';
+    assert.equal(verdict(labelled, place, 'step unit npm test'), 'cannot', place);
+    const stored = 'run() {\n  local cmd="$*"\n  if eval "$cmd"; then echo ok; else echo "FAILED: $cmd"; fi\n}\nrun npm test';
+    assert.equal(verdict(stored, place, 'run npm test'), 'unknown', place);
+    const exits = 'run() { cmd="$*"; eval "$cmd" || exit 1; }\nrun npm test\necho end';
+    assert.equal(verdict(exits, place, 'run npm test'), 'unknown', place);
+  }
+});
+
+test('a function handed to a wrapper is not passed over', () => {
+  const retry = 'run_tests() { npm test; }\nretry() { for i in 1 2 3; do "$@" && return 0; done; return 1; }\n';
+  assert.notEqual(verdict(`${retry}retry run_tests`, 'github', 'npm test'), 'cannot');
+  assert.notEqual(verdict('run_tests() { npm test; }\ntime run_tests', 'github', 'npm test'), 'cannot');
+});
+
+test('a retry that exits when it gives up fails the step whatever follows', () => {
+  const retry = 'retry() { n=0; until "$@"; do n=$((n+1)); if [ $n -ge 3 ]; then exit 1; fi; done; }\n';
+  assert.notEqual(verdict(`${retry}retry npm test || echo "still red"`, 'github', 'retry npm test'), 'cannot');
 });

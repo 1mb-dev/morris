@@ -100,121 +100,158 @@ function nodeHasExpression(node) {
   }
 }
 
-function packageScriptLines(step) {
-  const lines = step.trim().split(/\r?\n/).filter((line) => line.trim() !== '');
-  if (!lines.length) return null;
-  const scripts = [];
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    const match = line.match(/^("(?:[^"\\]|\\.)*")[ \t]*:[ \t]*("(?:[^"\\]|\\.)*")[ \t]*,?$/);
-    if (!match) return null;
-    try {
-      const name = JSON.parse(match[1]);
-      const value = JSON.parse(match[2]);
-      if (typeof name !== 'string' || typeof value !== 'string') return null;
-      scripts.push({ name, source: value });
-    } catch {
-      return null;
+function packageScripts(step) {
+  // One "name": "command" line, several, the scripts block or the whole file, with or without its outer braces
+  const text = step.trim().replace(/,$/, '');
+  if (!/^(?:\{\s*)?"/.test(text)) return null;
+  // Lines copied from the end of the block bring what comes after it along
+  const upToClose = text.split(/\n[ \t]*\}/)[0].replace(/,\s*$/, '');
+  for (const before of ['', '{']) {
+    for (const after of ['', '}', '}}']) {
+      for (const body of [text, text.replace(/,(\s*\})/g, '$1'), upToClose]) {
+        let value;
+        try {
+          value = JSON.parse(before + body + after);
+        } catch {
+          continue;
+        }
+        if (!value || typeof value !== 'object') continue;
+        const scripts = value.scripts && typeof value.scripts === 'object' ? value.scripts : value;
+        const entries = Object.entries(scripts);
+        if (!entries.length || entries.some(([, source]) => typeof source !== 'string')) return null;
+        return entries.map(([name, source]) => ({ name, source }));
+      }
     }
-  }
-  return scripts;
-}
-
-function findRunLine(step) {
-  const lines = step.split('\n');
-  let offset = 0;
-  for (const raw of lines) {
-    const line = raw.replace(/\r$/, '');
-    const runLine = line.match(/^([ \t]*)(?:-[ \t]+)?run[ \t]*:[ \t]*([^\r\n]*)$/);
-    if (runLine) {
-      return {
-        lineStart: offset,
-        baseIndent: runLine[1].length,
-        rest: runLine[2],
-        lineEnd: offset + raw.length,
-      };
-    }
-    if (line.trim() !== '' && !/^[ \t]*(?:-[ \t]+)?[A-Za-z_][A-Za-z0-9_-]*[ \t]*:/.test(line)) {
-      return null;
-    }
-    offset += raw.length + 1;
   }
   return null;
 }
 
+const YAML_KEY = /^([ \t]*(?:-[ \t]+)*)(["']?)([A-Za-z_][\w.-]*)\2[ \t]*:(?:[ \t]+(.*)|)$/;
+const YAML_BLOCK = /^([|>])[+-]?\d?[+-]?(?:[ \t]+#.*)?$/;
+
+function indentOf(line) {
+  return line.match(/^[ \t]*/)[0].length;
+}
+
+// The lines that belong to a key: deeper than the key, and for a block no shallower than its first line
+function yamlLinesUnder(lines, from, column, isBlock) {
+  const out = [];
+  let inner = null;
+  for (const line of lines.slice(from)) {
+    if (line.trim() === '') {
+      out.push('');
+      continue;
+    }
+    const indent = indentOf(line);
+    if (indent <= column || (isBlock && inner !== null && indent < inner)) break;
+    if (!isBlock && YAML_KEY.test(line)) break;
+    if (inner === null) inner = indent;
+    out.push(line);
+  }
+  const taken = out.length;
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return { taken, content: out.map((line) => line.slice(Math.min(inner ?? 0, indentOf(line)))) };
+}
+
+// The keys of the step that `run` is in, not those of the steps around it
+function keysBeside(keys) {
+  const at = keys.findIndex((key) => key.name === 'run');
+  const next = keys[1];
+  // A paste often loses the indent of its first line
+  if (next && !next.starts && keys[0].said && next.column > keys[0].column) keys[0].column = next.column;
+  const column = keys[at].column;
+  let from = at;
+  while (from > 0 && !(keys[from].starts && keys[from].column === column)) from--;
+  const beside = {};
+  for (let i = from; i < keys.length; i++) {
+    const key = keys[i];
+    if (i > at && (key.column < column || (key.starts && key.column === column))) break;
+    if (key.column === column) beside[key.name] = key.said;
+  }
+  return beside;
+}
+
+// A workflow step, from its run: line or with the keys around it. Null when the paste is not one.
+function workflowRun(step) {
+  // A dash alone on its line, or with an anchor, starts the step on the next one
+  step = step.replace(/^([ \t]*)-[ \t]*(?:&\w+[ \t]*)?\r?\n[ \t]+/gm, '$1- ');
+  const lines = step.split(/\r?\n/);
+  const first = lines.find((line) => line.trim() !== '' && !/^\s*#/.test(line));
+  if (first === undefined || !YAML_KEY.test(first)) return null;
+
+  const runs = [];
+  const keys = [];
+  const defaultShells = [];
+  let defaults = null; // where a `defaults: run:` starts
+  let isWorkflow = false;
+  for (let at = 0; at < lines.length; at++) {
+    const key = /^\s*#/.test(lines[at]) ? null : lines[at].match(YAML_KEY);
+    if (!key) continue;
+    const [, lead, , name] = key;
+    const value = (key[4] ?? '').trim();
+    const block = value.match(YAML_BLOCK);
+    if (['uses', 'steps', 'jobs'].includes(name)) isWorkflow = true;
+    if (defaults !== null && lead.length <= defaults) defaults = null;
+    const said = value.replace(/(?:^|[ \t]+)#.*$/, '').replace(/^(["'])(.*)\1$/, '$2');
+    if (defaults !== null && name === 'shell') {
+      const parent = keys.findLast((key) => key.name === 'defaults');
+      defaultShells.push({ said, at: keys.length, column: parent ? parent.column : 0 });
+    }
+    keys.push({ name, said, column: lead.length, starts: lead.includes('-') });
+    if (name !== 'run') {
+      if (block) at += yamlLinesUnder(lines, at + 1, lead.length, true).taken;
+      continue;
+    }
+    const under = yamlLinesUnder(lines, at + 1, lead.length, Boolean(block));
+    at += under.taken;
+    if (block) {
+      runs.push(block[1] === '|' ? under.content.join('\n') : foldYamlLines(under.content));
+      continue;
+    }
+    const quoted = foldYamlLines([value, ...under.content]).trim().match(/^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$/);
+    if (quoted) {
+      let text = quoted[1].slice(1, -1);
+      if (quoted[1][0] === "'") text = text.replace(/''/g, "'");
+      else {
+        try {
+          text = JSON.parse(quoted[1].replace(/\n/g, '\\n'));
+        } catch {
+          // An escape JSON does not know: the shell parser reads the text as it stands.
+        }
+      }
+      runs.push(text);
+      continue;
+    }
+    const plain = foldYamlLines([value, ...under.content].map((line) => line.replace(/(?:^|[ \t]+)#.*$/, ''))).trim();
+    // `run:` with only keys below it is a workflow's defaults, not a step
+    if (plain || !lines[at + 1] || !YAML_KEY.test(lines[at + 1]) || indentOf(lines[at + 1]) <= lead.length) {
+      runs.push(plain);
+    } else {
+      keys.pop();
+      defaults = lead.length;
+    }
+  }
+  if (runs.length > 1) return { source: '', error: 'it has more than one `run:`, paste one step at a time' };
+  if (runs.length) {
+    const beside = keysBeside(keys);
+    const at = keys.findIndex((key) => key.name === 'run');
+    const over = defaultShells.filter((shell) => keys.slice(Math.min(at, shell.at), Math.max(at, shell.at)).every((key) => key.column >= shell.column));
+    over.sort((one, other) => other.column - one.column);
+    return { source: runs[0], shell: beside.shell ?? over[0]?.said, goesOn: beside['continue-on-error'], error: null };
+  }
+  return isWorkflow ? { source: '', error: 'it has no `run:`' } : null;
+}
+
 function unwrapStep(step) {
   if (typeof step !== 'string') throw new Error('Step must be a string.');
-
-  const scripts = packageScriptLines(step);
+  const fenced = step.match(/^\s*```[^\n`]*\n([\s\S]*?)\n[ \t]*```\s*$/);
+  if (fenced) step = fenced[1];
+  const scripts = packageScripts(step);
   if (scripts) {
     if (scripts.length === 1) return { source: scripts[0].source, error: null };
-    return {
-      source: scripts.map((script) => script.source).join('\n'),
-      scripts,
-      error: null,
-    };
+    return { source: scripts.map((script) => script.source).join('\n'), scripts, error: null };
   }
-
-  const foundRun = findRunLine(step);
-  if (foundRun) {
-    const runLineStart = foundRun.lineStart;
-    const baseIndent = foundRun.baseIndent;
-    const rest = foundRun.rest;
-    const trimmed = rest.trim();
-    const lineEnd = foundRun.lineEnd;
-    const firstLineEnd = step.indexOf('\n', lineEnd);
-
-    const isBlockScalar = /^[|>][+-]?\d?$/.test(trimmed);
-    if (isBlockScalar || (trimmed === '' && firstLineEnd !== -1)) {
-      const lines = firstLineEnd === -1 ? [] : step.slice(firstLineEnd + 1).split('\n');
-      const gathered = [];
-      for (const rawLine of lines) {
-        const line = rawLine.replace(/\r$/, '');
-        if (line.trim() === '') {
-          gathered.push('');
-          continue;
-        }
-        const indent = (line.match(/^[ \t]*/) || [''])[0].length;
-        if (indent <= baseIndent) break;
-        gathered.push(line);
-      }
-      while (gathered.length && gathered[gathered.length - 1].trim() === '') {
-        gathered.pop();
-      }
-      let indent = Infinity;
-      for (const line of gathered) {
-        if (line.trim() === '') continue;
-        const n = (line.match(/^[ \t]*/) || [''])[0].length;
-        if (n < indent) indent = n;
-      }
-      if (!Number.isFinite(indent)) indent = 0;
-      const content = gathered.map((line) => line.slice(Math.min(indent, line.length)));
-
-      if (isBlockScalar && trimmed.startsWith('|')) {
-        return { source: content.join('\n'), error: null };
-      }
-      return { source: foldYamlLines(content), error: null };
-    }
-
-    let source = rest.trim();
-    if (source.startsWith('"')) {
-      try {
-        const parsed = JSON.parse(source);
-        if (typeof parsed === 'string') source = parsed;
-      } catch {
-        // Not valid JSON; let the shell parser report the broken quote.
-      }
-    } else if (source.startsWith("'")) {
-      if (source.length >= 2 && source.endsWith("'")) {
-        source = source.slice(1, -1).replace(/''/g, "'");
-      }
-    } else {
-      source = source.replace(/[ \t]+#.*$/, '').trim();
-    }
-    return { source, error: null };
-  }
-
-  return { source: step, error: null };
+  return workflowRun(step) ?? { source: step, error: null };
 }
 
 function foldYamlLines(lines) {
@@ -960,6 +997,18 @@ function lex(source, shell = 'bash') {
 
 class ParseError extends StepError {}
 
+// The text of `((...))` starting at `start`, or null when it does not close as one
+function arithmeticText(source, start) {
+  let depth = 0;
+  for (let at = start; at < source.length; at++) {
+    if (source[at] === '(') depth++;
+    else if (source[at] === ')' && --depth === 1) {
+      return source[at + 1] === ')' ? source.slice(start + 2, at) : null;
+    }
+  }
+  return null;
+}
+
 class Parser {
   constructor(tokens, source, collect, shell = 'bash') {
     this.tokens = tokens;
@@ -1111,6 +1160,16 @@ class Parser {
   }
 
   parseCommandInner(token) {
+    if (this.isOp(token, '(') && this.isOp(this.peek(1), '(') && this.peek(1).position === token.position + 1) {
+      const text = arithmeticText(this.source, token.position);
+      // In dash this is a subshell in a subshell, and a sum in it is a command that does not exist
+      const isSum = (sum) => !/\w\s+\w/.test(sum) && /\$|\+\+|--|[-+|]=|[<>=]\s*\d/.test(sum);
+      if (text !== null && (this.shell === 'bash' || isSum(text))) {
+        const end = token.position + text.length + 4;
+        while (!this.atEnd() && this.peek().position < end) this.advance();
+        return { type: 'arithmetic', text };
+      }
+    }
     if (this.isOp(token, '(')) {
       this.advance();
       const body = this.parseList([], [')']);
@@ -1522,12 +1581,153 @@ function valueIsLastBackground(value) {
   return /^(?:"(?:\$!|\$\{!\})"|\$!|\$\{!\})$/.test(value);
 }
 
-function wordIsStatus(word) {
-  return Boolean(word) && /^(?:"(?:\$\?|\$\{\?\})"|\$\?|\$\{\?\})$/.test(word.raw);
+// Only variables whose value can reach a result are followed, so the others don't multiply the states
+let trackedNames = null;
+
+function namesThatMatter(text) {
+  const names = new Set();
+  const add = (part) => {
+    for (const name of part.match(/[A-Za-z_]\w*/g) || []) names.add(name);
+  };
+  for (const match of text.matchAll(/\b(?:exit|return|wait|let)\b([^\n;]*)|\(\(([\s\S]*?)\)\)|\$\{?(\w+)\}?"?\s*(?:-(?:eq|ne|gt|lt|ge|le)\b|[!=]=?)/g)) {
+    add(match[1] ?? match[2] ?? match[3]);
+  }
+  for (let round = 0; round < 3; round++) {
+    for (const match of text.matchAll(/\b([A-Za-z_]\w*)\+?=("?\$[^\s;]*)/g)) if (names.has(match[1])) add(match[2]);
+  }
+  return names;
 }
 
-function valueIsStatus(value) {
-  return /^(?:"(?:\$\?|\$\{\?\})"|\$\?|\$\{\?\})$/.test(value);
+// PASS for zero, FAIL for any other number, null for empty, undefined when the paste does not settle it
+function arithmeticStatus(text, env) {
+  const terms = text.split(/\+|\|\|?/).map((term) => term.trim());
+  let known = true;
+  for (const term of terms) {
+    const name = term.match(/^\$?\{?([A-Za-z_]\w*)\}?$/);
+    const status = /^\d+$/.test(term) ? (Number(term) === 0 ? PASS : FAIL)
+      : name && env.statusVars.has(name[1]) ? env.statusVars.get(name[1]) ?? PASS : undefined;
+    if (status === FAIL) {
+      if (terms.every((other) => /^\$?\{?\w+\}?$/.test(other))) return FAIL;
+      return undefined;
+    }
+    if (status === undefined) known = false;
+  }
+  return known ? PASS : undefined;
+}
+
+function valueStatus(raw, env, ctx) {
+  const value = raw.replace(/^"([\s\S]*)"$/, '$1');
+  if (value === '' || value === "''") return null;
+  if (/^\d+$/.test(value)) return Number(value) === 0 ? PASS : FAIL;
+  if (/^\$(?:\?|\{\?\})$/.test(value)) return ctx.lastCode === FAIL ? FAIL : PASS;
+  if (value === '${PIPESTATUS[0]}' || value === '$PIPESTATUS') return env.shell === 'bash' ? ctx.lastPipe ?? undefined : undefined;
+  const sum = value.match(/^\$\(\(([\s\S]*)\)\)$/);
+  if (sum) return arithmeticStatus(sum[1], env);
+  const name = value.match(/^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?::?-(\d+))?\})$/);
+  if (!name || !env.statusVars.has(name[1] ?? name[2])) return undefined;
+  const saved = env.statusVars.get(name[1] ?? name[2]);
+  if (saved === null && name[3] !== undefined) return Number(name[3]) === 0 ? PASS : FAIL;
+  return saved;
+}
+
+function withStatus(env, name, status) {
+  const statusVars = new Map(env.statusVars);
+  const backgroundVars = new Map(env.backgroundVars);
+  backgroundVars.delete(name);
+  if (status === undefined) statusVars.delete(name);
+  else statusVars.set(name, status);
+  return envWith(env, { statusVars, backgroundVars });
+}
+
+function assignVariable(env, name, value, ctx) {
+  if (trackedNames && !trackedNames.has(name)) return env;
+  if (valueIsLastBackground(value)) {
+    const next = withStatus(env, name, undefined);
+    next.backgroundVars.set(name, env.lastBackground ?? [PASS]);
+    return next;
+  }
+  const status = valueStatus(value, env, ctx);
+  const next = withStatus(env, name, status);
+  if (status === null) next.backgroundVars.set(name, null);
+  return next;
+}
+
+// `NAME=value` and `NAME+=value` words, as an assignment or after export, local and the like
+function assignWord(env, raw, ctx) {
+  const parts = assignmentTokenParts(raw);
+  if (parts) return assignVariable(env, parts.name, parts.value, ctx);
+  const more = raw.match(/^([A-Za-z_]\w*)\+=([\s\S]*)$/);
+  return more ? withStatus(env, more[1], /^0*[1-9]\d*$/.test(more[2]) ? FAIL : undefined) : env;
+}
+
+// A number compared with zero, as in `[ $code -ne 0 ]`: does the test hold? Undefined when it can go either way.
+function comparisonStatus(words, env, ctx) {
+  if (words.length !== 3 || words[2].replace(/["']/g, '') !== '0' || !words[0].includes('$')) return undefined;
+  const status = valueStatus(words[0], env, ctx);
+  if (status !== PASS && status !== FAIL) return undefined;
+  if (['-eq', '=', '==', '-le'].includes(words[1])) return status;
+  if (['-ne', '!=', '-gt'].includes(words[1])) return status === PASS ? FAIL : PASS;
+  return undefined;
+}
+
+function evalArithmetic(text, env, ctx) {
+  // dash looks for a command by that name
+  if (env.shell === 'dash') return applyErrexit([outcome(FAIL, env)], ctx);
+  let next = env;
+  let codes = [PASS, FAIL];
+  const truth = (status) => (status === PASS || status === null ? [FAIL] : status === FAIL ? [PASS] : [PASS, FAIL]);
+  for (const part of text.split(',')) {
+    const step = part.trim();
+    const after = step.match(/^([A-Za-z_]\w*)\s*\+\+$/);
+    const raised = after || step.match(/^\+\+\s*([A-Za-z_]\w*)$/) || step.match(/^([A-Za-z_]\w*)\s*\+=\s*0*[1-9]\d*$/);
+    const set = step.match(/^([A-Za-z_]\w*)\s*(\|?)=\s*([^=].*)$/);
+    const compared = step.match(/^\$?([A-Za-z_]\w*)\s*(>|!=|==|<=)\s*0$/);
+    if (raised) {
+      codes = after ? truth(next.statusVars.get(raised[1])) : [PASS];
+      next = withStatus(next, raised[1], FAIL);
+    } else if (set) {
+      const status = arithmeticStatus(set[2] ? `${set[1]} | ${set[3]}` : set[3], next);
+      codes = truth(status);
+      next = withStatus(next, set[1], status);
+    } else if (compared) {
+      const status = next.statusVars.get(compared[1]);
+      codes = status === undefined ? [PASS, FAIL] : truth(status);
+      if (status !== undefined && ['==', '<='].includes(compared[2])) codes = codes[0] === PASS ? [FAIL] : [PASS];
+    } else {
+      codes = truth(arithmeticStatus(step, next));
+      if (/\+\+|--|(?<![=!<>])=(?!=)/.test(step)) {
+        for (const name of step.match(/[A-Za-z_]\w*/g) || []) next = withStatus(next, name, undefined);
+        codes = [PASS, FAIL];
+      }
+    }
+  }
+  return applyErrexit(codes.map((code) => outcome(code, next)), ctx);
+}
+
+const LOCAL_WORDS = new Set(['local', 'declare', 'typeset']);
+const localNames = new WeakMap();
+
+function namesMadeLocal(body) {
+  if (localNames.has(body)) return localNames.get(body);
+  const names = new Set();
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (node.type === 'simple' && LOCAL_WORDS.has(node.words[0]?.staticValue)) {
+      for (const word of node.words.slice(1)) {
+        const name = word.raw.match(/^[A-Za-z_]\w*/);
+        if (name) names.add(name[0]);
+      }
+      return;
+    }
+    if (node.type !== 'word') Object.values(node).forEach(visit);
+  };
+  visit(body);
+  localNames.set(body, names);
+  return names;
 }
 
 function isWaitLastSimple(node) {
@@ -1708,8 +1908,14 @@ function outcome(code, env, flags = {}) {
     fatal: Boolean(flags.fatal),
     exempt: Boolean(flags.exempt),
     returned: Boolean(flags.returned),
+    pipe: flags.pipe,
     env,
   };
+}
+
+// What PIPESTATUS[0] holds after this: its own code unless a pipe says otherwise, null when it is not known
+function pipeAfter(item) {
+  return item.pipe === undefined ? item.code : item.pipe;
 }
 
 function dedupeOutcomes(list) {
@@ -1717,7 +1923,7 @@ function dedupeOutcomes(list) {
   const out = [];
   for (const item of list) {
     spendWork(1);
-    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${item.returned ? 1 : 0}|${envStateKey(item.env)}`;
+    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${item.returned ? 1 : 0}|${item.pipe ?? '-'}|${envStateKey(item.env)}`;
     if (!seen.has(key)) {
       seen.add(key);
       out.push(item);
@@ -1754,11 +1960,13 @@ function evalNode(node, env, ctx, chosen) {
       return evalPipeline(node, env, ctx, chosen);
     case 'simple':
       return evalSimple(node, env, ctx, chosen);
+    case 'arithmetic':
+      return evalArithmetic(node.text, env, ctx);
     case 'conditional':
       return evalConditional(node, env, ctx, chosen);
     case 'background': {
       const inner = evalNode(node.command, env, ctx, chosen);
-      return [outcome(PASS, envWith(env, { lastBackground: codeSet(inner) }))];
+      return [outcome(PASS, envWith(env, { lastBackground: codeSet(inner) }), { pipe: null })];
     }
     case 'if':
       return evalIf(node, env, ctx, chosen);
@@ -1780,14 +1988,14 @@ function evalNode(node, env, ctx, chosen) {
 }
 
 function evalList(node, env, ctx, chosen) {
-  let states = [{ code: ctx.lastCode ?? PASS, fatal: false, exempt: false, env }];
+  let states = [{ code: ctx.lastCode ?? PASS, pipe: ctx.lastPipe, fatal: false, exempt: false, env }];
   const ended = [];
 
   for (const item of node.items) {
     const nextStates = [];
     for (const state of states) {
       spendWork(1);
-      const itemCtx = { ...ctx, lastCode: state.code };
+      const itemCtx = { ...ctx, lastCode: state.code, lastPipe: pipeAfter(state) };
       const outcomes = evalNode(item, state.env, itemCtx, chosen);
       for (const itemOutcome of outcomes) {
         if (itemOutcome.fatal || itemOutcome.returned) ended.push(itemOutcome);
@@ -1837,7 +2045,7 @@ function evalAndOr(node, env, ctx, chosen) {
       const outcomes = evalNode(
         pipeline,
         state.env,
-        { ...ctx, ignoreErrexit: ctx.ignoreErrexit || !isFinal, lastCode: state.code },
+        { ...ctx, ignoreErrexit: ctx.ignoreErrexit || !isFinal, lastCode: state.code, lastPipe: pipeAfter(state) },
         chosen,
       );
       for (const item of outcomes) {
@@ -1855,6 +2063,7 @@ function evalAndOr(node, env, ctx, chosen) {
       fatal: state.fatal,
       exempt: state.exempt,
       returned: state.returned,
+      pipe: state.pipe,
       env: state.env,
     });
   }
@@ -1875,7 +2084,7 @@ function evalPipeline(node, env, ctx, chosen) {
         continue;
       }
       const code = item.code === 0 ? FAIL : PASS;
-      negated.push(outcome(code, item.env, { exempt: code === FAIL }));
+      negated.push(outcome(code, item.env, { exempt: code === FAIL, pipe: pipeAfter(item) }));
     }
     return dedupeOutcomes(negated);
   }
@@ -1908,7 +2117,7 @@ function evalPipeline(node, env, ctx, chosen) {
       code = combo.codes[combo.codes.length - 1];
     }
     if (node.negate) code = code === 0 ? FAIL : PASS;
-    results.push(outcome(code, env, { exempt: node.negate && code === FAIL }));
+    results.push(outcome(code, env, { exempt: node.negate && code === FAIL, pipe: combo.codes[0] }));
   }
 
   const unique = dedupeOutcomes(results);
@@ -1916,22 +2125,80 @@ function evalPipeline(node, env, ctx, chosen) {
   return dedupeOutcomes(applyErrexit(unique, ctx));
 }
 
+// Commands that look at a function's arguments without running them
+const ONLY_READS = new Set(['echo', 'printf', '[', 'test', 'cd', 'local', 'export', 'readonly', 'declare', 'typeset', ':', 'shift', 'mkdir', 'touch', 'tee', 'cat', 'rm']);
+
+function hasNode(node, wanted) {
+  if (!node || typeof node !== 'object') return false;
+  return wanted(node) || Object.values(node).some((part) => hasNode(part, wanted));
+}
+
+const hasLoop = (body) => hasNode(body, (node) => node.type === 'while' || node.type === 'for');
+const hasExit = (body) => hasNode(body, (node) => node.type === 'simple' && node.words[0]?.staticValue === 'exit');
+
+function usesArguments(tokens) {
+  return tokens.some((token) => /\$(?:[@*1-9]|\{[@*1-9])/.test(token.raw));
+}
+
+// `${NAME[0]}` ends a dash script on the spot
+function dashStops(tokens, env) {
+  return env.shell === 'dash' && tokens.some((token) => /^(?:[^'\\]|\\.)*\$\{\w+\[/.test(token.raw));
+}
+
 function evalSimple(node, env, ctx, chosen) {
+  if (dashStops([...node.assignments, ...node.words], env)) return [outcome(FAIL, env, { fatal: true })];
   const command = simpleCommandString(node);
 
   if (command === null) {
     return evalAssignment(node, env, ctx, chosen);
   }
 
-  if (command === chosen) {
-    const code = ctx.chosenFails === false ? PASS : FAIL;
-    return applyErrexit([outcome(code, env)], ctx);
-  }
-
   const first = node.words[0];
   const name = first.staticValue !== null ? basename(first.staticValue) : null;
   const literalName = first.staticValue;
+  const chosenCode = ctx.chosenFails === false ? PASS : FAIL;
 
+  if (command === chosen) {
+    if (name && env.functions.has(name) && node.words.length > 1 && !ctx.handed) {
+      // `run npm test`: what the function does with a failure of its arguments decides
+      const passedOn = env.functions.has(node.words[1].staticValue);
+      let handed = { passedOn, codes: [PASS, FAIL] };
+      let outcomes = evalFunctionCall(name, node, env, { ...ctx, handed }, chosen);
+      if (!handed.ranAsIs && handed.ranWithin) {
+        handed = { passedOn, codes: [chosenCode] };
+        outcomes = evalFunctionCall(name, node, env, { ...ctx, handed }, chosen);
+      }
+      if (handed.ranAsIs || handed.ranWithin) {
+        // A loop is followed once here, and a retry that never works ends in one of its failures
+        const failing = outcomes.filter((item) => item.code !== 0);
+        return failing.length && !passedOn && hasLoop(env.functions.get(name)) ? failing : outcomes;
+      }
+      if (handed.kept) {
+        const either = [outcome(PASS, env), outcome(FAIL, env)];
+        if (hasExit(env.functions.get(name))) either.push(outcome(FAIL, env, { fatal: true }));
+        return applyErrexit(either, ctx);
+      }
+    }
+    return applyErrexit([outcome(chosenCode, env)], ctx);
+  }
+  // `retry run_tests`, `time run_tests`: the function runs in there, and is not followed
+  if (!ctx.handed && ((ctx.givenFunction && node.words.length === 1 && /^"?\$\{?[@*]\}?"?$/.test(first.raw))
+    || (literalName === 'time' && env.functions.has(node.words[1]?.staticValue)))) {
+    return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
+  }
+  // `local out=$("$@")` runs them and loses the failure
+  if (ctx.handed && ONLY_READS.has(literalName) && usesArguments(node.words) && node.words.some((word) => /\$\(|`/.test(word.raw))) {
+    ctx.handed.ranAsIs = true;
+  }
+  if (ctx.handed && usesArguments(node.words) && !ONLY_READS.has(literalName) && !env.functions.has(name)) {
+    const asIs = node.words.length === 1 && /^"?\$\{?[@*]\}?"?$/.test(first.raw);
+    ctx.handed[asIs ? 'ranAsIs' : 'ranWithin'] = true;
+    const codes = ctx.handed.passedOn ? [PASS, FAIL] : asIs ? [chosenCode] : ctx.handed.codes;
+    return dedupeOutcomes(applyErrexit(codes.map((code) => outcome(code, env)), ctx));
+  }
+  if (node.words.length === 1 && /^"?\$\{?[A-Za-z_]\w*\}?"?$/.test(first.raw)) {
+    return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
+  }
   if (literalName === 'set') {
     return evalSet(node, env, ctx);
   }
@@ -1979,8 +2246,7 @@ function evalSimple(node, env, ctx, chosen) {
       }
       return [outcome(PASS, env), outcome(FAIL, env)];
     }
-    if (word.staticValue === null) return [outcome(PASS, env), outcome(FAIL, env)];
-    return [outcome(PASS, env)];
+    return [outcome(PASS, env), outcome(FAIL, env)];
   }
 
   if (name === 'disown') {
@@ -1995,30 +2261,25 @@ function evalSimple(node, env, ctx, chosen) {
     return applyErrexit([outcome(FAIL, env)], ctx);
   }
 
-  if (literalName === 'export' || literalName === 'readonly') {
-    const backgroundVars = new Map(env.backgroundVars);
-    const statusVars = new Map(env.statusVars);
+  if (literalName === 'export' || literalName === 'readonly' || LOCAL_WORDS.has(literalName)) {
+    if (ctx.handed && usesArguments(node.words)) ctx.handed.kept = true;
+    let next = env;
     for (const word of node.words.slice(1)) {
-      const parts = assignmentTokenParts(word.raw);
-      if (!parts) continue;
-      if (valueIsLastBackground(parts.value)) {
-        backgroundVars.set(parts.name, env.lastBackground ?? [PASS]);
-        statusVars.delete(parts.name);
-      } else if (valueIsStatus(parts.value)) {
-        backgroundVars.delete(parts.name);
-        statusVars.set(parts.name, ctx.lastCode === FAIL ? FAIL : PASS);
-      } else if (/^\d+$/.test(parts.value)) {
-        backgroundVars.delete(parts.name);
-        statusVars.set(parts.name, Number(parts.value) === 0 ? PASS : FAIL);
-      } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
-        backgroundVars.set(parts.name, null);
-        statusVars.delete(parts.name);
-      } else {
-        backgroundVars.delete(parts.name);
-        statusVars.delete(parts.name);
-      }
+      if (LOCAL_WORDS.has(literalName) && /^[A-Za-z_]\w*$/.test(word.raw)) next = assignVariable(next, word.raw, '', ctx);
+      else next = assignWord(next, word.raw, ctx);
     }
-    return [outcome(PASS, envWith(env, { backgroundVars, statusVars }))];
+    return [outcome(PASS, next)];
+  }
+
+  if (literalName === 'let' && env.shell === 'bash') {
+    return evalArithmetic(node.words.slice(1).map((word) => word.staticValue ?? word.raw).join(','), env, ctx);
+  }
+
+  // These can set variables the paste does not show
+  if (['read', 'eval', 'source', '.', 'mapfile', 'readarray', 'printf', 'getopts'].includes(literalName) && env.statusVars.size) {
+    const named = new Set(node.words.slice(1).map((word) => word.staticValue));
+    const all = ['eval', 'source', '.'].includes(literalName);
+    env = envWith(env, { statusVars: new Map([...env.statusVars].filter(([key]) => !all && !named.has(key))) });
   }
 
   if (literalName === 'unset') {
@@ -2045,7 +2306,7 @@ function evalSimple(node, env, ctx, chosen) {
       return applyErrexit([outcome(FAIL, env)], ctx);
     }
     if (inner.type === 'inner') {
-      if (inner.dynamic) return [outcome(PASS, env)];
+      if (inner.dynamic) return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
       const parsed = parseShellWithAst(inner.source, false, inner.shell);
       if (parsed.error) {
         return applyErrexit([outcome(FAIL, env)], ctx);
@@ -2055,17 +2316,21 @@ function evalSimple(node, env, ctx, chosen) {
         errexit: inner.errexit,
         pipefail: inner.pipefail,
       });
-      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport }, chosen);
+      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport, callDepth: ctx.callDepth, handed: ctx.handed }, chosen);
       const codes = codeSet(innerOutcomes);
       const results = codes.map((code) => outcome(code, env));
       return dedupeOutcomes(applyErrexit(results, ctx));
     }
     if (inner.type === 'inner-dynamic') {
-      return [outcome(PASS, env)];
+      return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
     }
   }
 
   if (isConditionalSimple(node, name)) {
+    const words = node.words.slice(1).map((word) => word.raw);
+    const settled = name === 'test' ? comparisonStatus(words, env, ctx)
+      : name === '[' && words.pop() === ']' ? comparisonStatus(words, env, ctx) : undefined;
+    if (settled !== undefined) return applyErrexit([outcome(settled, env)], ctx);
     return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
   }
 
@@ -2089,36 +2354,24 @@ function evalConditional(node, env, ctx, chosen) {
     return applyErrexit([outcome(code, env)], ctx);
   }
   if (env.shell === 'dash') {
+    if (dashStops(node.tokens, env)) return [outcome(FAIL, env, { fatal: true })];
     return applyErrexit([outcome(FAIL, env)], ctx);
   }
+  const settled = comparisonStatus(node.tokens.slice(1, -1).map((token) => token.raw), env, ctx);
+  if (settled !== undefined) return applyErrexit([outcome(settled, env)], ctx);
   return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
 }
 
 function evalAssignment(node, env, ctx, chosen) {
-  let nextEnv = env;
-  for (const token of node.assignments) {
-    const parts = assignmentTokenParts(token.raw);
-    if (!parts) continue;
-    const backgroundVars = new Map(nextEnv.backgroundVars);
-    const statusVars = new Map(nextEnv.statusVars);
-    if (valueIsLastBackground(parts.value)) {
-      backgroundVars.set(parts.name, nextEnv.lastBackground ?? [PASS]);
-      statusVars.delete(parts.name);
-    } else if (valueIsStatus(parts.value)) {
-      backgroundVars.delete(parts.name);
-      statusVars.set(parts.name, ctx.lastCode === FAIL ? FAIL : PASS);
-    } else if (/^\d+$/.test(parts.value)) {
-      backgroundVars.delete(parts.name);
-      statusVars.set(parts.name, Number(parts.value) === 0 ? PASS : FAIL);
-    } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
-      backgroundVars.set(parts.name, null);
-      statusVars.delete(parts.name);
-    } else {
-      backgroundVars.delete(parts.name);
-      statusVars.delete(parts.name);
-    }
-    nextEnv = envWith(nextEnv, { backgroundVars, statusVars });
+  // `cmd="$*"`, to be run later under that name
+  if (ctx.handed && usesArguments(node.wordTokens) && !node.wordTokens.some((token) => /\$\(|`/.test(token.raw))) {
+    ctx.handed.kept = true;
   }
+  if (env.shell === 'dash' && node.assignments.some((token) => /^\w+\+=/.test(token.raw))) {
+    return applyErrexit([outcome(FAIL, env)], ctx);
+  }
+  let nextEnv = env;
+  for (const token of node.assignments) nextEnv = assignWord(nextEnv, token.raw, ctx);
   let lastSubSource = null;
   for (const token of node.wordTokens) {
     for (const sub of token.substs) lastSubSource = sub.source;
@@ -2130,7 +2383,7 @@ function evalAssignment(node, env, ctx, chosen) {
       codes = [FAIL];
     } else {
       const innerEnv = envWith(nextEnv, { errexit: false });
-      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport }, chosen);
+      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport, callDepth: ctx.callDepth, handed: ctx.handed }, chosen);
       codes = codeSet(innerOutcomes);
     }
   }
@@ -2138,53 +2391,22 @@ function evalAssignment(node, env, ctx, chosen) {
   return applyErrexit(dedupeOutcomes(results), ctx);
 }
 
-function evalReturn(node, env, ctx) {
+// The codes `exit` or `return` can give: the word's own, or the last command's when there is none
+function codesGiven(node, env, ctx) {
+  const last = ctx.lastCode === FAIL ? FAIL : PASS;
   const word = node.words[1];
-  let code;
-  if (!word) {
-    code = ctx.lastCode === FAIL ? FAIL : PASS;
-  } else if (wordIsStatus(word)) {
-    code = ctx.lastCode === FAIL ? FAIL : PASS;
-  } else if (word.staticValue !== null && /^\d+$/.test(word.staticValue)) {
-    code = Number(word.staticValue) === 0 ? PASS : FAIL;
-  } else {
-    const varName = variableNameFromToken(word);
-    if (varName && env.statusVars.has(varName)) {
-      const saved = env.statusVars.get(varName);
-      if (saved === null) code = ctx.lastCode === FAIL ? FAIL : PASS;
-      else code = saved === FAIL ? FAIL : PASS;
-    } else {
-      code = FAIL;
-    }
-  }
-  if (ctx.inFunction) return [outcome(code, env, { returned: true })];
-  if (env.shell === 'dash') return [outcome(code, env, { fatal: true })];
-  return [outcome(code, env)];
+  const status = word ? valueStatus(word.staticValue ?? word.raw, env, ctx) : last;
+  if (status === undefined) return [PASS, FAIL];
+  return [status ?? last];
+}
+
+function evalReturn(node, env, ctx) {
+  const flags = ctx.inFunction ? { returned: true } : { fatal: env.shell === 'dash' };
+  return codesGiven(node, env, ctx).map((code) => outcome(code, env, flags));
 }
 
 function evalExit(node, env, ctx) {
-  const word = node.words[1];
-  let code;
-  if (!word) {
-    code = ctx.lastCode === FAIL ? FAIL : PASS;
-  } else if (wordIsStatus(word)) {
-    code = ctx.lastCode === FAIL ? FAIL : PASS;
-  } else if (word.staticValue !== null && /^\d+$/.test(word.staticValue)) {
-    code = Number(word.staticValue) === 0 ? PASS : FAIL;
-  } else {
-    const varName = variableNameFromToken(word);
-    if (varName && env.statusVars.has(varName)) {
-      const saved = env.statusVars.get(varName);
-      if (saved === null) code = ctx.lastCode === FAIL ? FAIL : PASS;
-      else code = saved === FAIL ? FAIL : PASS;
-    } else {
-      return [
-        outcome(PASS, env, { fatal: true }),
-        outcome(FAIL, env, { fatal: true }),
-      ];
-    }
-  }
-  return [outcome(code, env, { fatal: true })];
+  return codesGiven(node, env, ctx).map((code) => outcome(code, env, { fatal: true }));
 }
 
 function evalSet(node, env, ctx) {
@@ -2244,7 +2466,7 @@ function evalSet(node, env, ctx) {
 
 function evalIf(node, env, ctx, chosen) {
   const results = [];
-  let pending = [{ env, matched: false }];
+  let pending = [{ env, lastCode: ctx.lastCode, pipe: ctx.lastPipe }];
 
   for (const clause of node.clauses) {
     const nextPending = [];
@@ -2252,7 +2474,7 @@ function evalIf(node, env, ctx, chosen) {
       const condOutcomes = evalNode(
         clause.cond,
         state.env,
-        { ...ctx, ignoreErrexit: true, lastCode: state.lastCode ?? PASS },
+        { ...ctx, ignoreErrexit: true, lastCode: state.lastCode ?? PASS, lastPipe: state.pipe },
         chosen,
       );
       for (const cond of condOutcomes) {
@@ -2264,12 +2486,12 @@ function evalIf(node, env, ctx, chosen) {
           const bodyOutcomes = evalNode(
             clause.body,
             cond.env,
-            { ...ctx, lastCode: PASS },
+            { ...ctx, lastCode: PASS, lastPipe: pipeAfter(cond) },
             chosen,
           );
           results.push(...bodyOutcomes);
         } else {
-          nextPending.push({ env: cond.env, lastCode: cond.code, matched: false });
+          nextPending.push({ env: cond.env, lastCode: cond.code, pipe: pipeAfter(cond) });
         }
       }
     }
@@ -2277,19 +2499,20 @@ function evalIf(node, env, ctx, chosen) {
       code: state.lastCode,
       fatal: false,
       exempt: false,
+      pipe: state.pipe,
       env: state.env,
-    }))).map((o) => ({ env: o.env, lastCode: o.code, matched: false }));
+    }))).map((o) => ({ env: o.env, lastCode: o.code, pipe: o.pipe }));
     if (!pending.length) break;
   }
 
   if (pending.length) {
     if (node.elseBody) {
       for (const state of pending) {
-        const bodyOutcomes = evalNode(node.elseBody, state.env, { ...ctx, lastCode: state.lastCode ?? FAIL }, chosen);
+        const bodyOutcomes = evalNode(node.elseBody, state.env, { ...ctx, lastCode: state.lastCode ?? FAIL, lastPipe: state.pipe }, chosen);
         results.push(...bodyOutcomes);
       }
     } else {
-      for (const state of pending) results.push(outcome(PASS, state.env));
+      for (const state of pending) results.push(outcome(PASS, state.env, { pipe: state.pipe }));
     }
   }
 
@@ -2302,7 +2525,7 @@ function evalWhile(node, env, ctx, chosen) {
   const condOutcomes = evalNode(
     node.cond,
     env,
-    { ...ctx, ignoreErrexit: true, lastCode: PASS },
+    { ...ctx, ignoreErrexit: true },
     chosen,
   );
   const results = [];
@@ -2313,13 +2536,13 @@ function evalWhile(node, env, ctx, chosen) {
     }
     const enter = node.until ? cond.code !== 0 : cond.code === 0;
     if (!enter) {
-      results.push(outcome(PASS, cond.env));
+      results.push(outcome(PASS, cond.env, { pipe: pipeAfter(cond) }));
       continue;
     }
-    const bodyOutcomes = evalNode(node.body, cond.env, { ...ctx, lastCode: cond.code }, chosen);
+    const bodyOutcomes = evalNode(node.body, cond.env, { ...ctx, lastCode: cond.code, lastPipe: pipeAfter(cond) }, chosen);
     for (const body of bodyOutcomes) {
       if (body.fatal || body.returned) results.push(body);
-      else results.push(outcome(body.code, body.env, { exempt: body.exempt }));
+      else results.push(outcome(body.code, body.env, { exempt: body.exempt, pipe: null }));
     }
   }
   if (!results.length) return [outcome(PASS, env)];
@@ -2336,19 +2559,20 @@ function evalFor(node, env, ctx, chosen) {
   const dynamic = words.some((token) => token.staticValue === null);
   const count = words.length;
   if (count === 0) return [outcome(PASS, env)];
+  if (env.statusVars.has(node.name)) env = withStatus(env, node.name, undefined);
 
   if (dynamic) {
-    const bodyOutcomes = evalNode(node.body, env, { ...ctx, lastCode: PASS }, chosen);
-    const results = [outcome(PASS, env), ...bodyOutcomes];
+    const bodyOutcomes = evalNode(node.body, env, ctx, chosen);
+    const results = [outcome(PASS, env, { pipe: ctx.lastPipe }), ...bodyOutcomes];
     return dedupeOutcomes(applyErrexit(results, ctx));
   }
 
-  let states = [{ code: PASS, fatal: false, exempt: false, env }];
+  let states = [{ code: ctx.lastCode ?? PASS, pipe: ctx.lastPipe, fatal: false, exempt: false, env }];
   const ended = [];
   for (let index = 0; index < count; index++) {
     const nextStates = [];
     for (const state of states) {
-      const outcomes = evalNode(node.body, state.env, { ...ctx, lastCode: state.code }, chosen);
+      const outcomes = evalNode(node.body, state.env, { ...ctx, lastCode: state.code, lastPipe: pipeAfter(state) }, chosen);
       for (const item of outcomes) {
         if (item.fatal || item.returned) ended.push(item);
         else nextStates.push(item);
@@ -2366,7 +2590,7 @@ function evalCase(node, env, ctx, chosen) {
 
   if (word !== null && allPatternsStatic) {
     const runFrom = (index, force, startEnv) => {
-      if (index >= node.arms.length) return [outcome(PASS, startEnv)];
+      if (index >= node.arms.length) return [outcome(PASS, startEnv, { pipe: ctx.lastPipe })];
       const arm = node.arms[index];
       const matches = force || arm.patterns.some((pattern) => globMatch(pattern.staticValue, word));
       if (!matches) return runFrom(index + 1, false, startEnv);
@@ -2388,7 +2612,7 @@ function evalCase(node, env, ctx, chosen) {
     return runFrom(0, false, env);
   }
 
-  const results = [outcome(PASS, env)];
+  const results = [outcome(PASS, env, { pipe: ctx.lastPipe })];
   for (const arm of node.arms) {
     results.push(...evalNode(arm.body, env, ctx, chosen));
   }
@@ -2437,15 +2661,29 @@ function evalSubshell(node, env, ctx, chosen) {
 function evalFunctionDefinition(node, env, ctx, chosen) {
   const functions = new Map(env.functions);
   functions.set(node.name, node.body);
-  return [outcome(PASS, envWith(env, { functions }))];
+  return [outcome(PASS, envWith(env, { functions }), { pipe: ctx.lastPipe })];
+}
+
+// What a function made local is gone when it ends, and the caller's value is back
+function withoutLocals(env, caller, names) {
+  let next = env;
+  for (const name of names) {
+    next = withStatus(next, name, caller.statusVars.get(name));
+    if (caller.backgroundVars.has(name)) next.backgroundVars.set(name, caller.backgroundVars.get(name));
+  }
+  return next;
 }
 
 function evalFunctionCall(name, node, env, ctx, chosen) {
   const body = env.functions.get(name);
   if (!body) return [outcome(PASS, env)];
-  const outcomes = evalNode(body, env, { ...ctx, inFunction: true }, chosen);
+  const depth = (ctx.callDepth ?? 0) + 1;
+  if (depth > 6) return applyErrexit([outcome(PASS, env), outcome(FAIL, env)], ctx);
+  const givenFunction = node.words.slice(1).some((word) => env.functions.has(word.staticValue));
+  const outcomes = evalNode(body, env, { ...ctx, inFunction: true, callDepth: depth, givenFunction }, chosen);
   const results = [];
-  for (const item of outcomes) {
+  for (const outcomeOfBody of outcomes) {
+    const item = { ...outcomeOfBody, env: withoutLocals(outcomeOfBody.env, env, namesMadeLocal(body)) };
     results.push({
       code: item.code,
       fatal: item.fatal,
@@ -3188,6 +3426,8 @@ function findDashPipefailChange(source, place, chosen) {
   return null;
 }
 
+const NEWER_DASH = "Newer dash (Ubuntu 26.04) and a Mac's `sh` have it";
+
 function dashPipefailReason({ verdict, ast, chosen, place, source }) {
   const rootShell = place === 'package' ? 'dash' : 'bash';
   const inspection = inspectDashPipefail(ast, chosen, rootShell);
@@ -3236,35 +3476,35 @@ function dashPipefailReason({ verdict, ast, chosen, place, source }) {
 
   if (nearestScope.shell === 'dash' && effective) {
     if (inInnerPipe) {
-      newer = 'Newer dash (Ubuntu 26.04) has it, so the pipe fails if any part does';
+      newer = `${NEWER_DASH}, so the pipe fails if any part does`;
       if (newVerdict !== 'can') newer += ', but the step can still pass';
     } else if (pipeline && pipeline.multi) {
       newer = newVerdict === 'can'
-        ? `Newer dash (Ubuntu 26.04) has it, so the pipe still uses \`${lastHint}\`'s result`
-        : 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+        ? `${NEWER_DASH}, so the pipe still uses \`${lastHint}\`'s result`
+        : `${NEWER_DASH}, but the step can still pass`;
     } else {
       newer = newVerdict === 'can'
-        ? `Newer dash (Ubuntu 26.04) has it, so \`${chosen}\` failing still fails the step`
-        : 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+        ? `${NEWER_DASH}, so \`${chosen}\` failing still fails the step`
+        : `${NEWER_DASH}, but the step can still pass`;
     }
   } else if (inInnerPipe) {
     const disabled = sameBefore.length && !sameBefore[sameBefore.length - 1].sign;
     const after = sameScope.some((event) => !event.before);
     if (disabled) {
-      newer = `Newer dash (Ubuntu 26.04) has it, but \`${sameBefore[sameBefore.length - 1].command}\` turns it off, so the pipe passes on \`${lastHint}\`'s result`;
+      newer = `${NEWER_DASH}, but \`${sameBefore[sameBefore.length - 1].command}\` turns it off, so the pipe passes on \`${lastHint}\`'s result`;
     } else if (primary.scope !== nearestScope) {
-      newer = `Newer dash (Ubuntu 26.04) has it, but it does not carry into the nested shell, so the pipe passes on \`${lastHint}\`'s result`;
+      newer = `${NEWER_DASH}, but it does not carry into the nested shell, so the pipe passes on \`${lastHint}\`'s result`;
     } else if (after) {
-      newer = `Newer dash (Ubuntu 26.04) has it, but \`${primary.command}\` comes after the pipe, so the pipe passes on \`${lastHint}\`'s result`;
+      newer = `${NEWER_DASH}, but \`${primary.command}\` comes after the pipe, so the pipe passes on \`${lastHint}\`'s result`;
     } else {
-      newer = `Newer dash (Ubuntu 26.04) has it, but the pipe passes on \`${lastHint}\`'s result`;
+      newer = `${NEWER_DASH}, but the pipe passes on \`${lastHint}\`'s result`;
     }
   } else if (pipeline && pipeline.multi) {
-    newer = `Newer dash (Ubuntu 26.04) has it, but the pipe already uses \`${lastHint}\`'s result`;
+    newer = `${NEWER_DASH}, but the pipe already uses \`${lastHint}\`'s result`;
   } else if (newVerdict === 'can') {
-    newer = `Newer dash (Ubuntu 26.04) has it, so \`${chosen}\` failing still fails the step`;
+    newer = `${NEWER_DASH}, so \`${chosen}\` failing still fails the step`;
   } else {
-    newer = 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+    newer = `${NEWER_DASH}, but the step can still pass`;
   }
 
   const change = findDashPipefailChange(source, place, chosen);
@@ -3707,6 +3947,7 @@ export function commands(step) {
 
 export function parseProblem(step) {
   const unwrapped = unwrapStep(step);
+  if (unwrapped.error) return unwrapped.error;
   if (unwrapped.scripts) {
     for (const script of unwrapped.scripts) {
       const parsed = parseShellWithAst(script.source, true);
@@ -3769,8 +4010,17 @@ function judgeSource(source, place, command) {
   });
 }
 
-function judgeStep(step, place, command) {
+function judgeSteps(step, place, command) {
   const unwrapped = unwrapStep(step);
+  if (unwrapped.error) {
+    return { verdict: 'unknown', reason: `The shell can't parse the step: ${unwrapped.error}.` };
+  }
+  if (unwrapped.shell && place !== 'package') {
+    if (unwrapped.shell !== 'bash') {
+      return { verdict: 'unknown', reason: `The step sets \`shell: ${unwrapped.shell}\`, which is not one of the places here.` };
+    }
+    place = 'github-bash';
+  }
   if (unwrapped.scripts) {
     if (typeof command !== 'string') {
       throw new Error(`Command is not in the step: ${String(command)}`);
@@ -3808,9 +4058,24 @@ function judgeStep(step, place, command) {
   return judgeSource(unwrapped.source, place, command);
 }
 
+function judgeStep(step, place, command) {
+  const answer = judgeSteps(step, place, command);
+  const { goesOn } = unwrapStep(step);
+  if (!goesOn || goesOn === 'false' || place === 'package' || answer.verdict === 'cannot') return answer;
+  if (goesOn === 'true') {
+    return { verdict: 'cannot', reason: '`continue-on-error: true` lets the job pass when this step fails. Take it off.' };
+  }
+  return { verdict: 'unknown', reason: 'Whether `continue-on-error` is on is not in the paste, and it decides whether a failure counts.' };
+}
+
 export function judge(step, place, command) {
   if (!Object.prototype.hasOwnProperty.call(BASE_OPTIONS, place)) {
     throw new Error(`Unknown place: ${place}`);
   }
-  return withWorkBudget(() => judgeStep(step, place, command));
+  trackedNames = namesThatMatter(step);
+  try {
+    return withWorkBudget(() => judgeStep(step, place, command));
+  } finally {
+    trackedNames = null;
+  }
 }
