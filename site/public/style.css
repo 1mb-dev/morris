@@ -1,323 +1,185 @@
-:root {
-  color-scheme: light dark;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
-  --measure: 42rem;
-  --border-width: 1px;
-  --outline-width: 3px;
-  --outline-offset: 2px;
-  --radius: 0.5rem;
-  --radius-sm: 0.25rem;
-  --target: 2.75rem;
-  --textarea-height: 6rem;
-  --radio-size: 1.25rem;
-  --code-pad-y: 0.05em;
-  --code-pad-x: 0.25em;
-  --bg: #fbfbf8;
-  --panel: #f2f4f1;
-  --field: #ffffff;
-  --text: #171a18;
-  --muted: #4c554f;
-  --border: #8a948d;
-  --code-bg: #e8ece8;
-  --focus: #0b57d0;
-  --can: #1d5c3a;
-  --cannot: #9b1c1c;
-  --unknown: #6b4700;
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101311;
-    --panel: #191e1b;
-    --field: #0c0f0d;
-    --text: #f0f4f0;
-    --muted: #b8c2ba;
-    --border: #6b766e;
-    --code-bg: #263029;
-    --focus: #8ab4f8;
-    --can: #83d8a8;
-    --cannot: #ff9b9b;
-    --unknown: #f2c572;
-  }
-}
+/* Two-tone paper: dyed on the front, bare on the back. The folded edge shows the colour of the other side, and turns the sheet.
+   Sheets are what happened. The desk between them is where he talks, and where the tool is.
+   Two voices: Besley is morris. The plain sans is 1mb, and the rules written on the backs.
+   What shows through: the other side's writing is only ever seen behind words of 40px and up, or behind nothing. Everything smaller is .solid. One exception, on a phone: sheet one.
+   Every sheet has writing on its back. None is ever blank. */
+@font-face{font-family:Besley;src:url(Besley-wght.ttf);font-weight:400 900}
+@font-face{font-family:Inter;src:url(inter-latin.woff2);font-weight:100 900}
+:root{color-scheme:light dark;--desk:#cbc3e3;--dye:#f7d944;--bare:#faf9f5;--bare2:#f0eee7;--ink:#241a30;--red:#b51c0c;--ghost:.12;--deskink:#241a30;
+--gut:.625rem;--in:1rem;--fold:2.75rem;--sans:Inter,system-ui,sans-serif;--turn:.6s}
+@media(prefers-color-scheme:dark){:root{--desk:#1e1729;--dye:#f0cd3f;--bare:#dedae6;--bare2:#d2cddc;--ink:#1f1629;--red:#a31507;--ghost:.14;--deskink:#ece7f4}}
+*{box-sizing:border-box;margin:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{background:var(--desk);color:var(--deskink);font:400 1.0625rem/1.5 Besley,serif;overflow-wrap:break-word;text-wrap:pretty}
+code{font:500 .86em/1.3 ui-monospace,Menlo,monospace;letter-spacing:-.02em}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+main,.in{max-width:77.5rem;margin:auto;padding:0 var(--gut)}
+.say{font-size:clamp(1.9rem,8.6vw,2.2rem);line-height:1.08;letter-spacing:-.025em;font-weight:750;text-wrap:balance}
+.one{font-family:var(--sans);letter-spacing:-.011em}
+.desk{padding:0 .375rem}
+.top{padding-top:1.125rem;padding-bottom:1rem}.top p{margin-top:.35rem;font-size:1rem;line-height:1.38}
+a{color:inherit;text-underline-offset:.18em;text-decoration-thickness:.09em}
+a:focus-visible,summary:focus-visible{outline:3px solid currentColor;outline-offset:4px}
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+/* morris: a strip of the same paper folded into an m. The bare side shows in its two arches, and he looks out of them, at the second f. Turn the first sheet and he looks down at it.
+   He stands behind the hello, in em from its corner, and takes no room. Letters stay ink where paper is behind them, so in the dark the hello is printed in two colours. */
+.hi{position:relative}.hi span{display:block;position:relative;padding-bottom:.2em;margin-bottom:-.2em}.him{position:absolute;left:6.13em;top:-.42em;width:3.19em;height:2.68em}
+@media(max-width:19.49em),print{.him{display:none}} /* very large text on a phone: the hello wraps, and there's nothing to stand behind */
+@media screen and (prefers-color-scheme:dark) and (min-width:19.5em){@supports(background-clip:text) or (-webkit-background-clip:text){.hi span{color:transparent;background-image:url("him-ink.svg"),linear-gradient(var(--deskink),var(--deskink));background-position:6.13em -.42em,0 0;background-size:3.19em 2.68em,auto;background-repeat:no-repeat,repeat;-webkit-background-clip:text;background-clip:text}}}
+@media(prefers-reduced-motion:no-preference){.look{transition:transform .35s calc(var(--turn)/2) ease-in-out}body:has(#one:checked) .look{transform:translate(12px,22px)}}
 
-html {
-  font-size: 100%;
-}
+section[id]{scroll-margin-top:.5rem}.noscript{margin-top:.9rem;font-weight:650}
+/* a sheet */
+.leaf{position:relative;container-type:inline-size;perspective:3200px}
+.leaf:focus-within{z-index:2}
+.t{position:absolute;top:0;right:0;width:var(--fold);height:100%;opacity:0;pointer-events:none} /* as tall as the sheet: a small one would drag the page to itself when the fold is pressed */
+.sheet{position:relative;height:100%;display:grid;background:var(--dye);color:var(--ink);transition:transform var(--turn) cubic-bezier(.45,0,.55,1),background-color 0s calc(var(--turn)/2)}
+.side,.back h3,.solid,.mine,.over,.over span,.line>div,.nobutton,.button .q{transition:clip-path 0s calc(var(--turn)/2),opacity 0s calc(var(--turn)/2),background-color 0s calc(var(--turn)/2),z-index 0s calc(var(--turn)/2),transform 0s calc(var(--turn)/2)}
+.side{grid-area:1/1;min-width:0}
+.front{z-index:1;display:flex;flex-direction:column;padding:1.125rem calc(var(--fold) + .75rem) 1.25rem var(--in)}
+.back{z-index:0;padding:1.125rem var(--in) 1.25rem calc(var(--fold) + var(--in));transform:scaleX(-1);opacity:var(--ghost);font-family:var(--sans)}
+.front .solid{background:var(--dye)}.front .last .solid{background:none}
+.t:checked~.sheet{transform:rotateY(180deg);background:var(--bare)}
+.t:checked~.sheet .front{z-index:0;opacity:var(--ghost)}
+.t:checked~.sheet .front .solid{opacity:0}
+.t:checked~.sheet .back{z-index:1;opacity:1}
+.t:checked~.sheet .back .solid{background:var(--bare)}
+/* a tall sheet is turned from its foot, so the writing follows you there */
+.back>*{align-self:start;position:sticky;top:1.125rem}
+.leaf.dense .back,.leaf.dense .t:checked~.sheet .front{opacity:0}
+.leaf.dense .t:checked~.sheet .back{opacity:1}
+.dense .back{display:grid;grid-template-columns:minmax(0,1fr)}.dense .back .solid{position:static;align-self:stretch;display:flex;flex-direction:column}.dense .head{flex:1}.dense h3{position:sticky;top:1.125rem}.dense .back .q{margin-top:1rem;margin-bottom:-.2em}.dense .back .mine{margin-top:1.2rem}
+.back h3{font-size:1.0625rem;line-height:1.35;font-weight:600;letter-spacing:-.015em}
+.q{font-size:min(1.4rem,10.5cqi);line-height:1.4;letter-spacing:-.018em;font-weight:500;margin-top:.75rem}.q b{font-weight:750}
+h2{font-size:min(1.25rem,9cqi);line-height:1.2;font-weight:750;letter-spacing:-.012em;text-wrap:balance}
+.w{display:block;font-size:var(--w);line-height:1;letter-spacing:-.045em;font-weight:800;white-space:nowrap}
+.f{color:var(--red)}
 
-body {
-  margin: 0;
-  padding: var(--space-5) var(--space-4);
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font);
-  line-height: 1.5;
-}
+.over{position:absolute;z-index:3;inset:0 0 0 auto;width:var(--fold);background:var(--bare);cursor:pointer;display:flex;justify-content:center;align-items:flex-end}
+.over span{writing-mode:vertical-rl;font-weight:700;line-height:1;font-size:1.0625rem;padding-bottom:1.25rem}
+.t:checked~.sheet .over{background:var(--dye)}
+.t:checked~.sheet .over span{transform:scaleX(-1)}
+.t:checked~.sheet .over::after{content:"";position:absolute;top:0;bottom:0;width:100%;left:calc(var(--fold) - 100cqi)} /* the place you just clicked still turns it back */
+.t:focus-visible~.sheet .over{outline:3px solid var(--ink);outline-offset:-7px}
+@media(hover:hover){.over span{translate:0 0;transition:translate .15s,transform 0s calc(var(--turn)/2)}.over:hover span{translate:0 -.4rem}}
 
-main {
-  max-width: var(--measure);
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
+/* 1: the line that fooled him. The big sheet */
+.first{--fold:3.375rem;--w:calc((100cqi - var(--fold) - var(--in) - .55rem)/5.55)}.first .front .solid{background:none}.first .t:checked~.sheet .front{opacity:0}.first .t:not(:checked)~.sheet .back{opacity:.07}.first .t:not(:checked)~.sheet .back h3{opacity:0}.first .q{font-size:calc(.3rem + 5.8cqi);line-height:1.36}.mine{font:400 1.25rem/1.36 Besley,serif;letter-spacing:0;margin-top:1.1rem}.first .t:not(:checked)~.sheet .mine{opacity:0} /* on a phone the rule lies whole and faint behind the whole front: the one exception to the 40px rule */
+.first .over{align-items:flex-start}.first .over span{font-size:1.85rem;letter-spacing:-.02em;padding:1.1rem 0 0}
+@media(hover:hover){.first .over:hover span{translate:0 .4rem}}
+.line>div{margin-top:.45rem}.first .front{padding-top:1rem;padding-bottom:.95rem}.line p{font-size:.9375rem;line-height:1.3;width:fit-content;position:relative;z-index:1}
+.line .not{display:block}
+.last{margin-top:auto;padding-top:.7rem}
 
-header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
+/* the turns */
+.leaf p+p{margin-top:.7rem}
+.where,.who{font-family:var(--sans);font-size:.9375rem;line-height:1.4;letter-spacing:-.008em}.where{margin-top:.25rem}
+.leaf .who{margin-top:auto;padding-top:1.1rem}
+.said{font-family:var(--sans);letter-spacing:-.011em}
+.words{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;flex:1;padding-top:.9rem}
+/* the gap where the button isn't, and what was written down about it, share a row: the one shows in the other */
+.button .sheet{grid-template-rows:auto minmax(9.9rem,1fr) auto}.button .side{display:grid;grid-row:1/-1;grid-template-rows:subgrid}.nobutton{position:relative}.nobutton span{position:absolute;bottom:.1rem;left:0;padding:.5rem 1.1rem;border:2px dashed;font-size:min(1.0625rem,5.4cqi);line-height:1.4;white-space:nowrap}.button .title{padding-bottom:.85rem}.button .back{padding-left:calc(var(--fold) + var(--in) + .5rem);padding-right:calc(var(--in) + .5rem)}.button .q{font-size:min(1.03rem + 3.3cqi,9cqi,2rem)}.button .back .solid{display:contents}.button .back>*,.button .q{position:static}.button .back h3{align-self:end;padding-bottom:.4rem}.button .q{--see:2;grid-row:2/4;margin-top:1.15rem;clip-path:inset(0)}.button .t:checked~.sheet .nobutton{opacity:0}.button .t:not(:checked)~.sheet .q{clip-path:inset(0 0 calc(100% - var(--see)*1lh) 0)} /* whole lines only, as many as fit in the gap */
+.rota{display:block;width:100%;margin:.6rem 0 0;height:auto}.words figcaption{margin-top:1.1rem}
 
-h1 {
-  margin: 0;
-  font-size: clamp(1.75rem, 6vw, 2.5rem);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-}
+.nan .q{font-size:min(.7rem + 7cqi,12cqi);line-height:1.26;letter-spacing:-.03em}
+.drills .q{font-size:calc(.7rem + 7.6cqi);line-height:1.3;letter-spacing:-.03em}.slip .q code{white-space:nowrap}.slip .q{font-size:calc(.5rem + 5.6cqi);line-height:1.32}
+.how .say{margin-bottom:.6rem}.how p+p{margin-top:.7rem}
+.spread{display:grid;gap:1.25rem;margin-top:4.5rem}
+.button{margin-right:1rem}.drills{margin:0 calc(var(--gut)*-1)}.slip{margin-left:2.25rem}
+.try{display:grid;gap:.1rem;margin-top:.9rem}.try .w{--w:calc((100cqi - var(--fold) - var(--in) - .55rem)/3.8)}.try .w+span{margin-bottom:.7rem}
+.typed{font:500 1.0625rem/1.45 var(--sans);letter-spacing:-.012em;margin-top:.9rem}
+.worse{--w:calc((100cqi - var(--fold) - var(--in) - 1rem)/3.9);margin:.1rem 0 .5rem}
 
-h2 {
-  margin: 0;
-  font-size: clamp(1.25rem, 4vw, 1.5rem);
-  line-height: 1.25;
-}
+/* the tool: on the desk, because it's about your line, not his */
+.tool{margin-top:4.5rem}
+.tool>label{display:block;margin-top:.6rem}
+textarea{display:block;width:100%;height:5.5rem;margin-top:.9rem;border:0;border-radius:0;background:var(--bare);color:var(--ink);padding:1rem;font:500 1.0625rem/1.5 ui-monospace,Menlo,monospace;resize:vertical}
+textarea:focus-visible,select:focus-visible{outline:3px solid var(--deskink);outline-offset:3px}
+.verdict .w{--w:min(13.4vw,6.5rem);margin:1.4rem 0 .16em -.03em;letter-spacing:-.05em}
+/* nothing to judge yet: what to do next takes the big spot, so it's never empty */
+.verdict .ask{font-size:clamp(2.3rem,7.2vw,5.6rem);line-height:1.02;letter-spacing:-.04em;white-space:normal;max-width:12.5em;text-wrap:balance}.verdict p+p{margin-top:.6rem}
+.set{margin-top:1.6rem;font-size:1rem}
+fieldset{border:0;padding:0;min-width:0}legend,.set>div>label{font-weight:650;padding:0}
+.set fieldset label{display:flex;gap:.7rem;align-items:center;min-height:2.75rem}
+.set input,.set select{opacity:1;color:inherit}.set input{appearance:none;flex:none;width:1.25rem;height:1.25rem;border:2px solid;border-radius:50%;margin:0;display:grid;place-items:center}
+.set input:checked::after{content:"";width:.625rem;height:.625rem;border-radius:50%;background:currentColor}
+.set input:focus-visible{outline:3px solid;outline-offset:3px}
+.set>div{margin-top:1rem}select{appearance:none;display:block;width:100%;max-width:100%;min-height:2.75rem;margin-top:.4rem;border:0;border-bottom:2px solid;border-radius:0;background:none;color:inherit;font:500 1rem ui-monospace,Menlo,monospace;padding:0}
+option{color:#241a30;background:#fff}
+.keep{margin-top:1.1rem}
 
-.part {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
+/* 1mb speaks */
+.view{padding-top:1.5rem;padding-bottom:1.5rem;font-size:1.125rem;line-height:1.5}.view p+p{margin-top:.9rem}.view b{font-weight:700}
 
-p {
-  margin: 0;
-}
+/* the playbook: written down, so bare, and bare on both sides. It lies open */
+.open{background:var(--bare);color:var(--ink);margin-top:3.5rem;display:grid}
+.open .half{padding:1.4rem var(--in) 1.6rem}.open .half+.half{background:var(--bare2)}.open .take{padding-top:0}
+.open .big{display:block;font-size:min(11.6vw,4.4rem);line-height:1;letter-spacing:-.04em;font-weight:800}
+.open p{margin-top:.8rem;max-width:27em}
+.go{display:inline-block;font-weight:750;font-size:1.5rem;line-height:1.2;padding:.6rem 0}
 
-.intro {
-  max-width: 36rem;
-  color: var(--muted);
-  font-size: 1.05rem;
-}
+/* the last sheet runs off the bottom of the page */
+.end{background:var(--dye);color:var(--ink);margin-top:4.5rem;padding:2rem 0 2.5rem}
+.end .say{margin-top:1rem;font-size:clamp(2.3rem,11.8vw,5.4rem);line-height:1;letter-spacing:-.04em;font-weight:800}
+.end .needs{margin-top:1.4rem;max-width:36em}.needs p+p{margin-top:.7rem}.links{display:flex;flex-wrap:wrap;gap:0 1.1rem}.links>*{padding:.3rem 0}
+.cmd{display:block;margin-top:1rem;background:var(--ink);color:var(--dye);padding:1rem;font-size:1rem;line-height:1.55;overflow-wrap:anywhere;text-wrap:wrap;user-select:all}
+@media(min-width:19.5em){.nb,.go{white-space:nowrap}}.end .cmd+p{margin-top:.9rem}
+.also{margin-top:4rem}.also .b,body:has(#one:checked) .also .a{display:none}body:has(#one:checked) .also .b{display:inline}
+.foot{margin-top:1.5rem;font-size:.9375rem;line-height:1.5;max-width:40em}.foot p+p{margin-top:.7rem}
 
-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
+/* tablets: the sheets take their own widths and places */
+@media(min-width:37.5em){
+:root{--gut:1.75rem;--in:1.75rem;--fold:3.5rem}
+.desk{padding-left:0;padding-right:0}
+.say{font-size:2.75rem}.top{display:grid;grid-template-columns:auto 1fr;gap:2.5rem;align-items:end;padding-top:1.5rem;padding-bottom:1.25rem}.top p{padding-bottom:.2rem}.top .say{white-space:nowrap}
+h2{font-size:1.5rem}
+.front,.first .front{padding-top:1.5rem;padding-bottom:1.5rem;padding-right:calc(var(--fold) + 1.75rem)}.back{padding-top:1.5rem;padding-right:1.75rem}
+.first{--fold:4.5rem;--w:min(6.35cqi,(100cqi - var(--fold) - 3.5rem)/12.9)}.first h2{font-size:clamp(1.4rem,3.05cqi,2.1rem)}
+.first .over span{font-size:2.35rem}
+.line{display:grid;grid-template-columns:auto auto auto;justify-content:space-between;margin-top:1rem;align-items:end}.line>div{margin-top:0}.line>div:nth-child(3){justify-self:end}
+.line .again{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;column-gap:1.5rem;align-items:center;margin-top:1.1rem}.line p{font-size:1rem}.line .again p{max-width:22em}.line .not{display:inline;margin-right:.24em}
+/* one set of rows for both sides, so the writing on the back always lies in the front's one empty place */
+.first .sheet{grid-template-rows:auto auto 1fr}.first .side{display:grid;grid-row:1/-1;grid-template-rows:subgrid}
+.first .last{padding:2.5rem 0 0;align-self:end;max-width:36%;font-size:1.25rem;line-height:1.4}.first .back .solid{grid-row:3;padding-top:2.5rem;display:grid;grid-template-columns:58% 1fr;column-gap:2.25rem;align-content:start}.first .back h3{grid-column:1/-1}.mine{margin-top:.4rem}
+.first .q{font-size:1.2rem;margin-top:.4rem}
+.spread{gap:1.75rem;margin-top:6rem}.how{max-width:38rem}
+.button{width:78%}.button .words code{white-space:nowrap}.nan{width:82%;margin-left:auto}.slip{width:66%;margin:0}.drills{margin:0}
+.first .t:not(:checked)~.sheet .back{opacity:var(--ghost)}.first .t:not(:checked)~.sheet .back h3{opacity:1}.first .t:checked~.sheet .front{opacity:var(--ghost)}.view{width:72%;margin-left:auto}
+.button .q{font-size:min(1.3rem + 2cqi,9cqi)}.nan .q{font-size:calc(.9rem + 6.7cqi)}.button .sheet{grid-template-rows:auto minmax(10.8rem,1fr) auto}
+.try{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);column-gap:1.25rem}.try .w{--w:11.1cqi}.try>div{display:grid}.try .w+span{margin:0}
+.drills .words{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);column-gap:1.25rem;padding-top:1.4rem}.drills .words p{margin:0}.drills .words .who{grid-column:1;grid-row:2;align-self:end;padding-top:1.1rem}
+.drills .words .yet{padding-top:.7rem;grid-column:2}
+.worse{--w:17cqi}.drills .q{font-size:calc(1.3rem + 3.9cqi)}
+.tool{margin-top:6rem}textarea{padding:1.4rem 1.75rem;font-size:1.3rem;height:6.5rem}
+/* his answer about your line is the biggest thing on the page */
+.verdict .w{--w:calc((min(100vw,77.5rem) - 2*var(--gut) - 1rem)/6.45);margin-top:1.6rem}.verdict p{font-size:1.25rem;max-width:34em}
+.set{display:grid;grid-template-columns:1fr 1fr;gap:1rem 2.5rem;margin-top:2.25rem;align-items:start}.set>div{margin:0}.keep{grid-column:1/-1;margin:0}
+.open{margin-top:5rem;grid-template-columns:auto 1fr;grid-template-rows:auto 1fr}.open .half{padding:2.25rem 1.75rem 1.75rem}.open h2+.half{grid-row:1/3}.open .half+.half{grid-column:2;padding-bottom:0}.open .take.half{padding:0 1.75rem 1.75rem}.open p{font-size:1.2rem}.open .big{font-size:min((100vw - 2*var(--gut) - 7.5rem)/13.7,4.7rem);white-space:nowrap}
+.end{margin-top:6rem;padding:3.5rem 0}.end .say{font-size:min(8.3vw,6.7rem);white-space:nowrap}.end>.in>p:first-child{font-size:1.25rem}.cmd{font-size:.9rem;letter-spacing:-.03em}
 }
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
+@media(min-width:37.5em) and (max-width:47.99em){.go{font-size:1.25rem}.open .half,.open .take.half{padding-left:1.4rem;padding-right:1.2rem}.top{display:block}.line code{white-space:nowrap;font-size:.8rem}}
+/* laptops and up: a spread. The button's sheet sits under the words, Nan's stands beside them */
+@media(min-width:60em){
+:root{--gut:2.25rem;--in:2rem;--fold:4rem}
+body{font-size:1.125rem}.top p{font-size:1.125rem}
+.say{font-size:min(4.9vw,3.5rem)}.top{gap:3.5rem}.button h2{font-size:min(2.15vw,1.5rem)}
+.first{--fold:5.5rem}.first .over span{font-size:2.75rem;padding-top:1.4rem}.first .front{padding-top:1.75rem;padding-left:2.25rem}.first .back{padding-top:2rem}
+.line p{font-size:1.125rem}.first .q{font-size:1.45rem}.first .last{font-size:1.6rem}.first .back .solid{grid-template-columns:54% 1fr}.mine{font-size:1.6rem}.top{padding-top:2rem}
+.tool,.spread{margin-top:8rem}
+.spread{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);grid-template-rows:auto auto 1fr;gap:1.75rem 2.25rem}
+/* the button's sheet hangs straight from his words and starts well above Nan's, so it's read first */
+.how{display:contents}.how .say{margin:0}.tell{grid-column:2;grid-row:1/3;padding-top:.35rem}.button{grid-column:1;grid-row:2/4}
+.button,.nan,.slip,.view{width:auto;margin:0}.nan{grid-column:2;grid-row:3}.drills,.last2{grid-column:1/-1}
+.nan .q{font-size:min(4.5vw,3.5rem);line-height:1.24}.button .q{--see:10;font-size:min(3.5vw,2.75rem);line-height:1.3;letter-spacing:-.025em}
+.try .w{--w:min(11.8cqi,(100cqi - var(--fold) - 6.25rem)/7.05)}.back h3{font-size:1.25rem}.drills .q{font-size:5.6cqi}.drills .words p{max-width:25em}
+.set{column-gap:4rem}.set fieldset{display:flex;flex-wrap:wrap;column-gap:1.75rem}
+.end .needs{max-width:none;display:grid;grid-template-columns:1fr 1.2fr;column-gap:2.25rem}.needs p+p{margin:0}
+.tail{display:grid;grid-template-columns:1fr 1.2fr;column-gap:2.25rem;margin-top:5rem;align-items:start}.tail>*{margin:0!important}
+.last2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:3.5rem;align-items:center}.last2{grid-template-columns:27rem 1fr}.view{font-size:min(2vw,1.6rem);line-height:1.45;letter-spacing:-.018em;padding:0}
+.cmd{font-size:min(1.75vw,1.125rem);letter-spacing:-.02em;padding:1.25rem 1.75rem}
 }
+@media(min-width:77.5em){.set{grid-template-columns:auto 1fr}.set fieldset{flex-wrap:nowrap;max-width:none}.keep{grid-column:1/-1;padding:0}}
+@media(prefers-reduced-motion:reduce){:root{--turn:0s}*{transition-duration:0s!important;transition-delay:0s!important}}
+@media print{:root{--dye:#fff;--bare:#fff;--bare2:#fff;--desk:#fff;--ink:#000;--deskink:#000}.over,.t,.noscript,.nobutton,.keep{display:none!important}.set{display:block}.set label:has(input:not(:checked)){display:none}.first .mine{opacity:1!important}.set input:checked{border-width:.375rem}.dense .back .solid{display:block}.leaf .q{font-size:1.15rem!important;line-height:1.4!important;letter-spacing:0!important;margin-top:.4rem!important}.leaf{container-type:normal;perspective:none;width:auto!important;--w:3rem!important}.sheet{display:block;height:auto;transform:none!important;border:1px solid;margin:0 0 1rem}.side{break-inside:avoid;padding:1rem!important;opacity:1!important}.side .solid{opacity:1!important}.back{transform:none;border-top:1px dashed}.spread,.last2{display:block!important;margin-top:2rem}.try .w,.worse{--w:3rem}.cmd{background:none;color:inherit;border:1px solid}.end,.open,.tool{margin-top:2rem}.rota{max-width:22rem}.button .q{clip-path:none!important}.open,.half,.tool,.verdict{break-inside:avoid}.view{margin-left:0;width:auto}h2{break-after:avoid}}
 
-label,
-legend {
-  font-weight: 600;
-}
-
-legend {
-  padding: 0;
-  margin-bottom: var(--space-2);
-}
-
-textarea,
-select {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  color: var(--text);
-  background: var(--field);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--space-3);
-  font: inherit;
-}
-
-textarea {
-  min-height: var(--textarea-height);
-  resize: vertical;
-  font-family: var(--mono);
-  line-height: 1.4;
-}
-
-select {
-  min-height: var(--target);
-}
-
-fieldset {
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.choices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.choice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--target);
-  padding: var(--space-2) var(--space-3);
-  background: var(--field);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius);
-  font-weight: 400;
-  cursor: pointer;
-}
-
-.choice input {
-  flex: none;
-  width: var(--radio-size);
-  height: var(--radio-size);
-  margin: 0;
-  accent-color: var(--focus);
-}
-
-.choice span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.answer {
-  padding: var(--space-4);
-  background: var(--panel);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius);
-}
-
-.answer-title {
-  margin: 0 0 var(--space-3);
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-#verdict {
-  margin-bottom: var(--space-3);
-  font-size: clamp(1.5rem, 5vw, 2rem);
-  font-weight: 700;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-#verdict[data-verdict="can"] {
-  color: var(--can);
-}
-
-#verdict[data-verdict="cannot"] {
-  color: var(--cannot);
-}
-
-#verdict[data-verdict="unknown"] {
-  color: var(--unknown);
-}
-
-#reason,
-#rests,
-#next-step {
-  overflow-wrap: anywhere;
-}
-
-#reason {
-  font-size: 1.05rem;
-}
-
-#rests {
-  margin-top: var(--space-3);
-  color: var(--muted);
-}
-
-#next-step {
-  color: var(--muted);
-}
-
-code {
-  padding: var(--code-pad-y) var(--code-pad-x);
-  background: var(--code-bg);
-  border-radius: var(--radius-sm);
-  font-family: var(--mono);
-  font-size: 0.95em;
-  overflow-wrap: anywhere;
-}
-
-.privacy {
-  color: var(--muted);
-  font-size: 0.95rem;
-}
-
-a {
-  color: var(--focus);
-}
-
-.links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-
-.page-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--target);
-  padding: 0 var(--space-2);
-}
-
-.test-list {
-  margin: 0;
-  padding-left: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.test-list li {
-  overflow-wrap: anywhere;
-}
-
-:focus-visible {
-  outline: var(--outline-width) solid var(--focus);
-  outline-offset: var(--outline-offset);
-}
-
-.choice:focus-within {
-  border-color: var(--focus);
-  outline: var(--outline-width) solid var(--focus);
-  outline-offset: var(--outline-offset);
-}
-
-.choice input:focus-visible {
-  outline: none;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-@media (max-width: 24rem) {
-  body {
-    padding: var(--space-4) var(--space-3);
-  }
-
-  .choice {
-    align-items: flex-start;
-  }
-}

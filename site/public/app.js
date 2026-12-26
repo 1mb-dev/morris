@@ -1,12 +1,9 @@
 import { commands, judge, parseProblem } from './check.js';
 
-const form = document.getElementById('form');
 const stepInput = document.getElementById('step');
 const checkSelect = document.getElementById('check');
-const verdictEl = document.getElementById('verdict');
-const reasonEl = document.getElementById('reason');
-const restsEl = document.getElementById('rests');
-const nextStepEl = document.getElementById('next-step');
+const verdictBox = document.getElementById('verdict');
+const placesFieldset = document.getElementById('places');
 const placeInputs = [...document.querySelectorAll('input[name="place"]')];
 
 const NON_CHECK = new Set([
@@ -120,21 +117,31 @@ function setTextWithCode(element, text) {
   element.textContent = String(text);
 }
 
+function appendLine(parent, text) {
+  const p = document.createElement('p');
+  setTextWithCode(p, text);
+  parent.append(p);
+}
+
 function showState({ verdict = null, verdictKey = '', reason = '', rests = '', next = '' }) {
   const key = JSON.stringify([verdict, verdictKey, reason, rests, next]);
   if (key === lastAnswerKey) return;
   lastAnswerKey = key;
 
-  verdictEl.hidden = !verdict;
-  reasonEl.hidden = !reason;
-  restsEl.hidden = !rests;
-  nextStepEl.hidden = !next;
-
-  verdictEl.textContent = verdict || '';
-  verdictEl.dataset.verdict = verdictKey;
-  setTextWithCode(reasonEl, reason);
-  setTextWithCode(restsEl, rests);
-  nextStepEl.textContent = next;
+  verdictBox.replaceChildren();
+  if (verdict) {
+    const big = document.createElement('b');
+    big.className = 'w';
+    big.textContent = verdict;
+    verdictBox.append(big);
+    if (reason) appendLine(verdictBox, reason);
+    if (rests) appendLine(verdictBox, rests);
+  } else {
+    const ask = document.createElement('b');
+    ask.className = 'w ask';
+    ask.textContent = next;
+    verdictBox.append(ask);
+  }
 }
 
 function nextInstruction(step, list) {
@@ -217,9 +224,8 @@ function updateFromStep() {
   renderAnswer();
 }
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
-});
+stepInput.readOnly = false;
+if (placesFieldset) placesFieldset.disabled = false;
 
 stepInput.addEventListener('input', updateFromStep);
 for (const input of placeInputs) {

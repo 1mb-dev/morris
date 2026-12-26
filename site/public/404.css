@@ -1,0 +1,7 @@
+@font-face{font-family:Besley;src:url(/Besley-wght.ttf),url(Besley-wght.ttf);font-weight:400 900}
+:root{color-scheme:light dark;--desk:#cbc3e3;--dye:#f7d944;--bare:#faf9f5;--ink:#241a30;--deskink:#241a30}
+@media(prefers-color-scheme:dark){:root{--desk:#1e1729;--dye:#f0cd3f;--bare:#dedae6;--ink:#1f1629;--deskink:#ece7f4}}
+*{box-sizing:border-box;margin:0}body{min-height:100vh;display:flex;flex-direction:column;background:var(--desk);color:var(--deskink);font:400 1.25rem/1.5 Besley,serif}
+main{padding:1.5rem 1rem;max-width:77.5rem;width:100%;margin:0 auto}h1{font-size:min(12.6vw,8rem);line-height:1.05;letter-spacing:-.035em;font-weight:800}a{color:inherit;display:inline-block;padding:.7rem 0;text-underline-offset:.18em}a:focus-visible{outline:3px solid;outline-offset:4px}
+.edge{margin-top:auto;background:var(--dye);height:28vh}.stand{max-width:77.5rem;width:100%;margin:auto auto 0;padding:0 1rem;display:flex;justify-content:flex-end}.him{width:min(62vw,23rem);display:block}.edge{margin-top:0}
+.him .look{transform:translate(0,-9px)}
