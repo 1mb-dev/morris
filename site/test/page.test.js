@@ -49,7 +49,7 @@ test('page files and copy follow the drawing', () => {
   const drawing = readDesign('page.html');
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<meta name="viewport" content="width=device-width,initial-scale=1">/);
-  assert.match(html, /<meta name="description" content="A coding agent for small jobs, on a Mac\. See how a pipe got it to commit with a test failing, and check whether your own test step can fail\.">/);
+  assert.match(html, /<meta name="description" content="A coding agent for small jobs, on a Mac\. See how a pipe got him to commit with a test failing, and check whether your own test step can fail\.">/);
   assert.match(html, /<title>morris: a coding agent for small jobs<\/title>/);
   assert.match(html, /<link rel="stylesheet" href="\/style\.css">/);
   assert.match(html, /<script type="module" src="\/app\.js"><\/script>/);
