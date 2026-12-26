@@ -377,3 +377,74 @@ test('a workflow expression in the same command list as the check still matters'
     assert.equal(verdict('npm test && echo "${{ github.sha }}"', place, 'npm test'), 'unknown');
   }
 });
+
+test('dash pipefail explains Ubuntu 24.04 and 26.04 and offers a change that works on both', () => {
+  const step = 'set -o pipefail; npm test | tee log.txt';
+  const answer = judge(step, 'package', 'npm test');
+  assert.equal(answer.verdict, 'can');
+  assert.match(answer.reason, /Ubuntu 24\.04/);
+  assert.match(answer.reason, /macOS/);
+  assert.match(answer.reason, /exit 2 before `npm test` runs/);
+  assert.match(answer.reason, /even when the check passes/);
+  assert.match(answer.reason, /Ubuntu 26\.04/);
+  assert.match(answer.reason, /pipe fails if any part does/);
+  assert.match(answer.reason, /`bash -o pipefail -c 'npm test \| tee log\.txt'` works on both/);
+
+  const changed = "bash -o pipefail -c 'npm test | tee log.txt'";
+  assert.equal(verdict(changed, 'package', 'npm test'), 'can');
+  assert.equal(verdict(changed, 'github', 'npm test'), 'can');
+});
+
+test('dash pipefail variants all get the same both-version reason and a working change', () => {
+  const steps = [
+    'set -eo pipefail; npm test | tee log.txt',
+    'set -euo pipefail; npm test | tee log.txt',
+    'set -e -o pipefail; npm test | tee log.txt',
+    'set -o errexit -o pipefail; npm test | tee log.txt',
+    'set -o pipefail\nnpm test | tee log.txt',
+  ];
+  for (const step of steps) {
+    const answer = judge(step, 'package', 'npm test');
+    assert.equal(answer.verdict, 'can', step);
+    assert.match(answer.reason, /Ubuntu 24\.04.*exit 2/s, step);
+    assert.match(answer.reason, /Ubuntu 26\.04.*pipe fails if any part does/s, step);
+    const match = answer.reason.match(/`(bash [^`]+)` works on both/);
+    assert.ok(match, step);
+    assert.equal(verdict(match[1], 'package', 'npm test'), 'can', step);
+  }
+});
+
+test('dash pipefail after the pipe or with +o says what each dash does', () => {
+  const after = judge('npm test | tee log.txt; set -o pipefail', 'package', 'npm test');
+  assert.equal(after.verdict, 'can');
+  assert.match(after.reason, /Ubuntu 24\.04.*exit 2/s);
+  assert.match(after.reason, /Ubuntu 26\.04.*after the pipe.*tee log\.txt/s);
+  assert.match(after.reason, /`bash -o pipefail -c 'npm test \| tee log\.txt'` works on both/);
+
+  const plus = judge('set +o pipefail; npm test | tee log.txt', 'package', 'npm test');
+  assert.equal(plus.verdict, 'can');
+  assert.match(plus.reason, /Ubuntu 24\.04.*exit 2/s);
+  assert.match(plus.reason, /Ubuntu 26\.04.*turns it off.*tee log\.txt/s);
+  assert.match(plus.reason, /works on both/);
+
+  const trailing = judge('set -o pipefail; npm test | tee log.txt; echo done', 'package', 'npm test');
+  assert.equal(trailing.verdict, 'can');
+  assert.match(trailing.reason, /Ubuntu 26\.04.*still pass/s);
+  assert.match(trailing.reason, /`bash -eo pipefail -c 'npm test \| tee log\.txt; echo done'` works on both/);
+});
+
+test('sh -c gets the dash pipefail reason in GitHub places too', () => {
+  const step = "sh -c 'set -o pipefail; npm test | tee log.txt'";
+  for (const place of PLACES) {
+    const answer = judge(step, place, 'npm test');
+    assert.equal(answer.verdict, 'can', place);
+    assert.match(answer.reason, /Ubuntu 24\.04.*exit 2 before `npm test` runs/s, place);
+    assert.match(answer.reason, /Ubuntu 26\.04.*pipe fails if any part does/s, place);
+    const match = answer.reason.match(/`(bash [^`]+)` works on both/);
+    assert.ok(match, place);
+    assert.equal(verdict(match[1], place, 'npm test'), 'can', place);
+  }
+
+  const bashStep = "bash -c 'set -o pipefail; npm test | tee log.txt'";
+  assert.equal(reason(bashStep, 'github', 'npm test'), 'If `npm test` fails, so does the step.');
+});

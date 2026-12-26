@@ -1631,7 +1631,7 @@ function evalSimple(node, env, ctx, chosen) {
         errexit: inner.errexit,
         pipefail: inner.pipefail,
       });
-      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing }, chosen);
+      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport }, chosen);
       const codes = codeSet(innerOutcomes);
       const results = codes.map((code) => outcome(code, env));
       return dedupeOutcomes(applyErrexit(results, ctx));
@@ -1682,7 +1682,7 @@ function evalAssignment(node, env, ctx, chosen) {
       codes = [FAIL];
     } else {
       const innerEnv = envWith(env, { errexit: false });
-      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing }, chosen);
+      const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport }, chosen);
       codes = codeSet(innerOutcomes);
     }
   }
@@ -1737,7 +1737,7 @@ function evalSet(node, env, ctx) {
           at = cluster.length;
         }
         if (optionName === 'pipefail') {
-          if (env.shell === 'dash') {
+          if (env.shell === 'dash' && !ctx.dashPipefailSupport) {
             failure = true;
           } else {
             pipefail = sign;
@@ -2216,7 +2216,7 @@ function quoteForReason(text) {
   return text.replace(/'/g, `'\\''`);
 }
 
-function verdictFor(source, place, command, chosenFails) {
+function verdictForMode(source, place, command, chosenFails, dashPipefailSupport) {
   const parsed = parseShellWithAst(source, true, place === 'package' ? 'dash' : 'bash');
   if (parsed.error || !parsed.collected.includes(command)) return null;
   const env = makeEnv(BASE_OPTIONS[place]);
@@ -2225,6 +2225,7 @@ function verdictFor(source, place, command, chosenFails) {
     lastCode: PASS,
     chosenFails,
     missing: { touched: false },
+    dashPipefailSupport,
   }, command);
   const codes = codeSet(outcomes);
   const canFail = codes.includes(FAIL);
@@ -2234,9 +2235,21 @@ function verdictFor(source, place, command, chosenFails) {
   return 'unknown';
 }
 
+function verdictFor(source, place, command, chosenFails) {
+  return verdictForMode(source, place, command, chosenFails, false);
+}
+
 function changeWorks(source, place, command) {
   return verdictFor(source, place, command, true) === 'can'
     && verdictFor(source, place, command, false) === 'cannot';
+}
+
+function changeWorksBoth(source, place, command) {
+  for (const dashPipefailSupport of [false, true]) {
+    if (verdictForMode(source, place, command, true, dashPipefailSupport) !== 'can') return false;
+    if (verdictForMode(source, place, command, false, dashPipefailSupport) !== 'cannot') return false;
+  }
+  return true;
 }
 
 function escapeRegExp(text) {
@@ -2249,7 +2262,463 @@ function removeOr(source, right) {
   return next === source ? null : next;
 }
 
+function setPipefailInfo(node) {
+  if (!node || node.type !== 'simple' || node.words.length === 0) return null;
+  if (node.words[0].staticValue !== 'set') return null;
+  const args = node.words.slice(1);
+  let found = null;
+
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index].staticValue;
+    if (value === null) continue;
+    if (value === '--') break;
+    if (value.length < 2 || (value[0] !== '-' && value[0] !== '+')) continue;
+    const sign = value[0] === '-';
+    const cluster = value.slice(1);
+    let at = 0;
+    while (at < cluster.length) {
+      const ch = cluster[at];
+      if (ch === 'o') {
+        let optionName;
+        if (at + 1 < cluster.length) {
+          optionName = cluster.slice(at + 1);
+          at = cluster.length;
+        } else {
+          const next = args[index + 1];
+          optionName = next ? next.staticValue : null;
+          index++;
+          at = cluster.length;
+        }
+        if (optionName === 'pipefail') {
+          found = { sign, command: simpleCommandString(node) };
+        }
+        continue;
+      }
+      at++;
+    }
+  }
+  return found;
+}
+
+function inspectDashPipefail(ast, chosen, rootShell) {
+  const rootScope = { shell: rootShell, events: [], hits: [], children: [] };
+
+  const makeChildScope = (parent, shell) => {
+    const child = { shell, events: [], hits: [], children: [] };
+    parent.children.push(child);
+    return child;
+  };
+
+  const walk = (node, scope, ancestors, pipelineInfo) => {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, scope, ancestors, pipelineInfo);
+      return;
+    }
+    switch (node.type) {
+      case 'simple': {
+        const position = node.words[0]?.position ?? 0;
+        if (scope.shell === 'dash') {
+          const info = setPipefailInfo(node);
+          if (info) scope.events.push({ ...info, node, position, scope });
+        }
+        if (simpleCommandString(node) === chosen) {
+          scope.hits.push({ node, position, scope, ancestors, pipeline: pipelineInfo });
+        }
+        const inner = analyzeShellCommand(node);
+        if (inner && inner.type === 'inner' && !inner.dynamic) {
+          const parsedInner = parseShellWithAst(inner.source, false, inner.shell);
+          if (!parsedInner.error) {
+            const child = makeChildScope(scope, inner.shell);
+            walk(parsedInner.ast, child, [...ancestors, { scope, position }], null);
+          }
+        }
+        for (const token of node.wordTokens) {
+          for (const sub of token.substs) {
+            const parsedSub = parseShellWithAst(sub.source, false, scope.shell);
+            if (!parsedSub.error) {
+              const child = makeChildScope(scope, scope.shell);
+              walk(parsedSub.ast, child, [...ancestors, { scope, position: token.position ?? position }], null);
+            }
+          }
+        }
+        break;
+      }
+      case 'conditional': {
+        const position = node.tokens[0]?.position ?? 0;
+        if (node.command === chosen) {
+          scope.hits.push({ node, position, scope, ancestors, pipeline: pipelineInfo });
+        }
+        for (const token of node.tokens || []) {
+          for (const sub of token.substs || []) {
+            const parsedSub = parseShellWithAst(sub.source, false, scope.shell);
+            if (!parsedSub.error) {
+              const child = makeChildScope(scope, scope.shell);
+              walk(parsedSub.ast, child, [...ancestors, { scope, position }], null);
+            }
+          }
+        }
+        break;
+      }
+      case 'list':
+        for (const item of node.items) walk(item, scope, ancestors, pipelineInfo);
+        break;
+      case 'andor':
+        walk(node.first, scope, ancestors, pipelineInfo);
+        for (const item of node.rest) walk(item.pipeline, scope, ancestors, pipelineInfo);
+        break;
+      case 'pipeline': {
+        const commands = node.commands;
+        const lastHints = nodeCommandHints(commands[commands.length - 1]);
+        const lastHint = lastHints[lastHints.length - 1] || 'the last command';
+        commands.forEach((command, index) => {
+          const info = {
+            multi: commands.length > 1,
+            index,
+            total: commands.length,
+            isLast: index === commands.length - 1,
+            lastHint,
+          };
+          walk(command, scope, ancestors, info);
+        });
+        break;
+      }
+      case 'background':
+        walk(node.command, scope, ancestors, pipelineInfo);
+        break;
+      case 'group':
+      case 'subshell':
+        walk(node.body, scope, ancestors, pipelineInfo);
+        break;
+      case 'if':
+        for (const clause of node.clauses) {
+          walk(clause.cond, scope, ancestors, pipelineInfo);
+          walk(clause.body, scope, ancestors, pipelineInfo);
+        }
+        if (node.elseBody) walk(node.elseBody, scope, ancestors, pipelineInfo);
+        break;
+      case 'while':
+        walk(node.cond, scope, ancestors, pipelineInfo);
+        walk(node.body, scope, ancestors, pipelineInfo);
+        break;
+      case 'for':
+        walk(node.body, scope, ancestors, pipelineInfo);
+        break;
+      case 'case':
+        for (const arm of node.arms) walk(arm.body, scope, ancestors, pipelineInfo);
+        break;
+      case 'function':
+        walk(node.body, scope, ancestors, pipelineInfo);
+        break;
+      default:
+        break;
+    }
+  };
+
+  walk(ast, rootScope, [], null);
+  const events = [];
+  const hits = [];
+  const collect = (scope) => {
+    events.push(...scope.events);
+    hits.push(...scope.hits);
+    for (const child of scope.children) collect(child);
+  };
+  collect(rootScope);
+  return { events, hits };
+}
+
+function removeSourceSpans(source, spans) {
+  let out = source;
+  const ordered = [...spans].sort((a, b) => b.start - a.start);
+  for (const span of ordered) {
+    let start = span.start;
+    let end = span.end;
+    while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
+    if (out[end] === ';' || out[end] === '\n') {
+      end++;
+      while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
+    } else if (out[end] === '&' && out[end + 1] === '&') {
+      end += 2;
+      while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
+    } else {
+      while (start > 0 && (out[start - 1] === ' ' || out[start - 1] === '\t')) start--;
+      if (start > 0 && (out[start - 1] === ';' || out[start - 1] === '\n')) start--;
+    }
+    out = out.slice(0, start) + out.slice(end);
+  }
+  return out;
+}
+
+function stripPipefailSetsFromSource(source, shell) {
+  const parsed = parseShellWithAst(source, false, shell);
+  if (parsed.error) return source;
+  const spans = [];
+  const visit = (node) => {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    switch (node.type) {
+      case 'simple': {
+        if (shell === 'dash' && setPipefailInfo(node)) {
+          const first = node.words[0];
+          const last = node.words[node.words.length - 1];
+          spans.push({ start: first.position, end: last.position + last.raw.length });
+        }
+        break;
+      }
+      case 'list':
+        visit(node.items);
+        break;
+      case 'andor':
+        visit(node.first);
+        for (const item of node.rest) visit(item.pipeline);
+        break;
+      case 'pipeline':
+        visit(node.commands);
+        break;
+      case 'background':
+        visit(node.command);
+        break;
+      case 'group':
+      case 'subshell':
+        visit(node.body);
+        break;
+      case 'if':
+        for (const clause of node.clauses) {
+          visit(clause.cond);
+          visit(clause.body);
+        }
+        if (node.elseBody) visit(node.elseBody);
+        break;
+      case 'while':
+        visit(node.cond);
+        visit(node.body);
+        break;
+      case 'for':
+        visit(node.body);
+        break;
+      case 'case':
+        for (const arm of node.arms) visit(arm.body);
+        break;
+      case 'function':
+        visit(node.body);
+        break;
+      default:
+        break;
+    }
+  };
+  visit(parsed.ast);
+  if (!spans.length) return source;
+  return removeSourceSpans(source, spans);
+}
+
+function replaceDashShellCommands(source, shell) {
+  const parsed = parseShellWithAst(source, false, shell);
+  if (parsed.error) return source;
+  const replacements = [];
+  const visit = (node) => {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    switch (node.type) {
+      case 'simple': {
+        const inner = analyzeShellCommand(node);
+        if (inner && inner.type === 'inner' && inner.shell === 'dash' && !inner.dynamic) {
+          const nested = replaceDashShellCommands(inner.source, 'dash');
+          const stripped = stripPipefailSetsFromSource(nested, 'dash');
+          const innerSource = stripped.trim() ? stripped : nested;
+          const first = node.words[0];
+          const last = node.words[node.words.length - 1];
+          replacements.push({
+            start: first.position,
+            end: last.position + last.raw.length,
+            text: `bash -o pipefail -c '${quoteForReason(innerSource)}'`,
+          });
+        }
+        break;
+      }
+      case 'list':
+        visit(node.items);
+        break;
+      case 'andor':
+        visit(node.first);
+        for (const item of node.rest) visit(item.pipeline);
+        break;
+      case 'pipeline':
+        visit(node.commands);
+        break;
+      case 'background':
+        visit(node.command);
+        break;
+      case 'group':
+      case 'subshell':
+        visit(node.body);
+        break;
+      case 'if':
+        for (const clause of node.clauses) {
+          visit(clause.cond);
+          visit(clause.body);
+        }
+        if (node.elseBody) visit(node.elseBody);
+        break;
+      case 'while':
+        visit(node.cond);
+        visit(node.body);
+        break;
+      case 'for':
+        visit(node.body);
+        break;
+      case 'case':
+        for (const arm of node.arms) visit(arm.body);
+        break;
+      case 'function':
+        visit(node.body);
+        break;
+      default:
+        break;
+    }
+  };
+  visit(parsed.ast);
+  if (!replacements.length) return source;
+  let out = source;
+  for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, replacement.start) + replacement.text + out.slice(replacement.end);
+  }
+  return out;
+}
+
+function findDashPipefailChange(source, place, chosen) {
+  const rootShell = place === 'package' ? 'dash' : 'bash';
+  const candidates = [];
+  const add = (candidate) => {
+    if (candidate && candidate.trim() && !candidates.includes(candidate)) candidates.push(candidate);
+  };
+  const wrap = (text, flags) => `bash ${flags} -c '${quoteForReason(text)}'`;
+
+  const stripped = stripPipefailSetsFromSource(source, rootShell);
+  if (stripped !== source) add(stripped);
+  const replaced = replaceDashShellCommands(source, rootShell);
+  if (replaced !== source) add(replaced);
+
+  const base = [];
+  if (stripped !== source) base.push(stripped);
+  base.push(source);
+  for (const text of base) {
+    add(wrap(text, '-o pipefail'));
+    add(wrap(text, '-eo pipefail'));
+  }
+
+  if (replaced !== source) {
+    add(wrap(replaced, '-o pipefail'));
+    add(wrap(replaced, '-eo pipefail'));
+    const replacedStripped = stripPipefailSetsFromSource(replaced, rootShell);
+    if (replacedStripped !== replaced) {
+      add(replacedStripped);
+      add(wrap(replacedStripped, '-o pipefail'));
+      add(wrap(replacedStripped, '-eo pipefail'));
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (changeWorksBoth(candidate, place, chosen)) return candidate;
+  }
+  return null;
+}
+
+function dashPipefailReason({ verdict, ast, chosen, place, source }) {
+  const rootShell = place === 'package' ? 'dash' : 'bash';
+  const inspection = inspectDashPipefail(ast, chosen, rootShell);
+  if (!inspection.events.length || !inspection.hits.length) return null;
+
+  let selected = null;
+  for (const hit of inspection.hits) {
+    const chain = [...hit.ancestors, { scope: hit.scope, position: hit.position }];
+    const relevant = inspection.events
+      .filter((event) => chain.some((entry) => entry.scope === event.scope))
+      .map((event) => {
+        const entry = chain.find((item) => item.scope === event.scope);
+        return { ...event, before: event.position < entry.position };
+      });
+    if (relevant.length) {
+      selected = { hit, relevant };
+      break;
+    }
+  }
+  if (!selected) return null;
+
+  const { hit, relevant } = selected;
+  const nearestScope = hit.scope;
+  const sameScope = relevant.filter((event) => event.scope === nearestScope);
+  const sameBefore = sameScope.filter((event) => event.before).sort((a, b) => a.position - b.position);
+  const anyBefore = relevant.filter((event) => event.before);
+
+  let primary;
+  if (sameBefore.length) primary = sameBefore[sameBefore.length - 1];
+  else if (anyBefore.length) primary = anyBefore[anyBefore.length - 1];
+  else if (sameScope.length) primary = sameScope[sameScope.length - 1];
+  else primary = relevant[0];
+
+  const oldAlwaysFails = verdictForMode(source, place, chosen, false, false) === 'can';
+  const oldPart = `Older dash (Ubuntu 24.04, macOS) has no \`pipefail\`: \`${primary.command}\` stops with exit 2${primary.before ? ` before \`${chosen}\` runs` : ''}${oldAlwaysFails ? ', so the step fails even when the check passes' : ''}.`;
+
+  let effective = false;
+  if (nearestScope.shell === 'dash' && sameBefore.length) {
+    effective = sameBefore[sameBefore.length - 1].sign;
+  }
+  const newVerdict = verdictForMode(source, place, chosen, true, true);
+  const pipeline = hit.pipeline;
+  const lastHint = pipeline?.lastHint || 'the last command';
+  const inInnerPipe = Boolean(pipeline && pipeline.multi && !pipeline.isLast);
+  let newer;
+
+  if (nearestScope.shell === 'dash' && effective) {
+    if (inInnerPipe) {
+      newer = 'Newer dash (Ubuntu 26.04) has it, so the pipe fails if any part does';
+      if (newVerdict !== 'can') newer += ', but the step can still pass';
+    } else if (pipeline && pipeline.multi) {
+      newer = newVerdict === 'can'
+        ? `Newer dash (Ubuntu 26.04) has it, so the pipe still uses \`${lastHint}\`'s result`
+        : 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+    } else {
+      newer = newVerdict === 'can'
+        ? `Newer dash (Ubuntu 26.04) has it, so \`${chosen}\` failing still fails the step`
+        : 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+    }
+  } else if (inInnerPipe) {
+    const disabled = sameBefore.length && !sameBefore[sameBefore.length - 1].sign;
+    const after = sameScope.some((event) => !event.before);
+    if (disabled) {
+      newer = `Newer dash (Ubuntu 26.04) has it, but \`${sameBefore[sameBefore.length - 1].command}\` turns it off, so the pipe passes on \`${lastHint}\`'s result`;
+    } else if (primary.scope !== nearestScope) {
+      newer = `Newer dash (Ubuntu 26.04) has it, but it does not carry into the nested shell, so the pipe passes on \`${lastHint}\`'s result`;
+    } else if (after) {
+      newer = `Newer dash (Ubuntu 26.04) has it, but \`${primary.command}\` comes after the pipe, so the pipe passes on \`${lastHint}\`'s result`;
+    } else {
+      newer = `Newer dash (Ubuntu 26.04) has it, but the pipe passes on \`${lastHint}\`'s result`;
+    }
+  } else if (pipeline && pipeline.multi) {
+    newer = `Newer dash (Ubuntu 26.04) has it, but the pipe already uses \`${lastHint}\`'s result`;
+  } else if (newVerdict === 'can') {
+    newer = `Newer dash (Ubuntu 26.04) has it, so \`${chosen}\` failing still fails the step`;
+  } else {
+    newer = 'Newer dash (Ubuntu 26.04) has it, but the step can still pass';
+  }
+
+  const change = findDashPipefailChange(source, place, chosen);
+  if (change) {
+    return `${oldPart} ${newer}; \`${change}\` works on both.`;
+  }
+  return `${oldPart} ${newer}.`;
+}
+
 function explain({ verdict, ast, chosen, place, source, options }) {
+  const dashReason = dashPipefailReason({ verdict, ast, chosen, place, source });
+  if (dashReason) return { verdict, reason: dashReason };
+
   const simpleHits = findSimpleCommands(ast, chosen);
   const nestedOnly = simpleHits.length > 0 && simpleHits.every((hit) => hit.nested);
   const hints = nodeCommandHints(ast);
