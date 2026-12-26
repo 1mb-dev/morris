@@ -172,10 +172,13 @@ function renderAnswer() {
   const problem = parseProblem(step);
 
   if (problem) {
+    const tooDeep = problem.includes('nesting is too deep');
     showState({
       verdict: "Can't tell.",
       verdictKey: 'unknown',
-      reason: `The shell can't parse the step: ${problem}.`,
+      reason: tooDeep
+        ? 'The step is nested too deeply to check.'
+        : `The shell can't parse the step: ${problem}.`,
     });
     return;
   }

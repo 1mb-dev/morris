@@ -448,3 +448,185 @@ test('sh -c gets the dash pipefail reason in GitHub places too', () => {
   const bashStep = "bash -c 'set -o pipefail; npm test | tee log.txt'";
   assert.equal(reason(bashStep, 'github', 'npm test'), 'If `npm test` fails, so does the step.');
 });
+
+test('commands: a line continuation joins the word without staying in the command text', () => {
+  const continued = 'npm te' + '\\' + '\n' + 'st | tee log.txt';
+  assert.deepEqual(commands(continued), ['npm test', 'tee log.txt']);
+  assert.equal(verdict(continued, 'github-bash', 'npm test'), 'can');
+  const quoted = 'echo "a' + '\\' + '\n' + 'b"';
+  assert.deepEqual(commands(quoted), ['echo "ab"']);
+});
+
+test('wait $! reports a background check failure', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test & wait $!', place, 'npm test'), 'can');
+  }
+  assert.equal(verdict('npm test & wait "$!"', 'github', 'npm test'), 'can');
+  assert.equal(verdict('npm test & wait $!; echo done', 'github', 'npm test'), 'can');
+  assert.equal(verdict('npm test & wait $!; echo done', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test & echo hi & wait $!', 'github', 'npm test'), 'cannot');
+});
+
+test('deep nesting is reported as a parse problem instead of overflowing the stack', () => {
+  const parens = '('.repeat(5000);
+  assert.match(parseProblem(parens), /nesting is too deep/);
+  assert.deepEqual(commands(parens), []);
+  assert.equal(verdict(parens, 'github', 'x'), 'unknown');
+
+  const nested = 'echo ' + '$(echo '.repeat(200) + 'hi' + ')'.repeat(200);
+  assert.match(parseProblem(nested), /nesting is too deep/);
+  assert.equal(verdict(nested, 'github', 'x'), 'unknown');
+
+  const param = 'echo ' + '${x:-'.repeat(150) + 'hi' + '}'.repeat(150);
+  assert.match(parseProblem(param), /nesting is too deep/);
+  assert.equal(verdict(param, 'github', 'x'), 'unknown');
+});
+
+test('a background list keeps errexit in its own shell', () => {
+  assert.equal(verdict('{ false; echo hi; } & wait $!', 'github', 'false'), 'can');
+  assert.equal(verdict('{ false; echo hi; } & wait $!', 'package', 'false'), 'cannot');
+});
+
+test('line continuations keep source spans and suggestions intact', () => {
+  const continued = 'set -o pipe' + '\\' + '\n' + 'fail; npm test | tee log.txt';
+  const result = judge(continued, 'package', 'npm test');
+  assert.equal(result.verdict, 'can');
+  assert.match(result.reason, /bash -o pipefail -c 'npm test \| tee log\.txt'/);
+  assert.equal(verdict("bash -o pipefail -c 'npm test | tee log.txt'", 'github', 'npm test'), 'can');
+
+  const spaced = 'set -o pipefail ' + '\\' + '\n' + '; npm test | tee log.txt';
+  const second = judge(spaced, 'package', 'npm test');
+  assert.equal(second.verdict, 'can');
+  assert.match(second.reason, /bash -o pipefail -c 'npm test \| tee log\.txt'/);
+});
+
+test('line continuations inside command substitutions leave single-quoted text alone', () => {
+  const inner = "echo 'b" + '\\' + '\n' + "c'";
+  const outer = 'echo "a$(' + inner + ')"';
+  assert.deepEqual(commands(outer), [outer, inner]);
+});
+
+test('continued reserved words are still keywords', () => {
+  const good = 'if true; th' + '\\' + '\n' + 'en npm test; fi';
+  assert.equal(parseProblem(good), null);
+  assert.equal(verdict(good, 'github', 'npm test'), 'can');
+
+  const bad = 'npm test; th' + '\\' + '\n' + 'en echo hi';
+  assert.match(parseProblem(bad), /unexpected `then`/);
+  assert.equal(verdict(bad, 'github', 'npm test'), 'unknown');
+});
+
+test('background checks that are waited are explained by what decides the result', () => {
+  assert.equal(verdict('npm test & wait $!; echo done', 'package', 'npm test'), 'cannot');
+  assert.equal(
+    reason('npm test & wait $!; echo done', 'package', 'npm test'),
+    "The script ends with `echo done`, whose success is the step's result. Add `set -e` at the top or put the check last.",
+  );
+  assert.equal(verdict('npm test & wait $! || true', 'github', 'npm test'), 'cannot');
+  assert.equal(reason('npm test & wait $! || true', 'github', 'npm test'), '`|| true` turns any failure into a pass. Take it off.');
+});
+
+test('CRLF line continuations are handled everywhere', () => {
+  const crlf = '\\\r\n';
+  const piped = 'npm test ' + crlf + '| tee log.txt';
+  assert.deepEqual(commands(piped), ['npm test', 'tee log.txt']);
+  assert.equal(verdict(piped, 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test ' + crlf + '&& echo done', 'github', 'npm test'), 'can');
+  assert.deepEqual(commands('echo "a' + crlf + 'b"'), ['echo "ab"']);
+  const setStep = 'set -o "pipe' + crlf + 'fail"; npm test | tee log.txt';
+  assert.equal(verdict(setStep, 'package', 'npm test'), 'can');
+  assert.match(reason(setStep, 'package', 'npm test'), /pipefail/);
+});
+
+test('line continuations inside operators and expansions parse like the shell', () => {
+  assert.deepEqual(commands('npm test &' + '\\\n' + '& echo ok'), ['npm test', 'echo ok']);
+  assert.equal(parseProblem('npm test |' + '\\\n' + '| echo ok'), null);
+  assert.deepEqual(commands('echo $' + '\\\n' + '(echo hi)'), ['echo $(echo hi)', 'echo hi']);
+  assert.equal(parseProblem('npm test &' + crlf() + '& echo ok'), null);
+});
+
+function crlf() {
+  return '\\\r\n';
+}
+
+test('wait only treats an expanded $! as the last background job', () => {
+  assert.equal(verdict("npm test & wait '$!'", 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test & wait "$!"', 'github', 'npm test'), 'can');
+});
+
+test('nesting depth is reported as a check limit, not a shell syntax error', () => {
+  const deep = '('.repeat(100) + 'echo hi' + ')'.repeat(100);
+  assert.equal(reason(deep, 'github', 'echo hi'), 'The step is nested too deeply to check.');
+});
+
+test('many conditional and background pairs do not multiply states', { timeout: 2000 }, () => {
+  const step = Array.from(
+    { length: 20 },
+    () => '[ -f .env ] && cp .env x\nnpm start &',
+  ).join('\n') + '\nnpm test';
+  assert.equal(verdict(step, 'github', 'npm test'), 'can');
+});
+
+test('wait follows variables assigned from $!', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test & pid=$!; wait $pid', place, 'npm test'), 'can', place);
+    assert.equal(verdict('npm test & pid=$!\nwait $pid', place, 'npm test'), 'can', place);
+    assert.equal(verdict('npm test & PID=$!; wait "$PID"', place, 'npm test'), 'can', place);
+    assert.equal(verdict('npm test & pid=$!; wait "$pid"', place, 'npm test'), 'can', place);
+    assert.equal(
+      verdict('npm test & p=$!; npm start & q=$!; wait $p && wait $q', place, 'npm test'),
+      'can',
+      place,
+    );
+  }
+});
+
+test('waits in bash subshells and pipelines are not treated as deciding the step', () => {
+  for (const place of ['github', 'github-bash']) {
+    assert.equal(verdict('npm test & (wait $!)', place, 'npm test'), 'unknown', place);
+  }
+  assert.equal(verdict('npm test & (wait $!)', 'package', 'npm test'), 'can');
+  assert.equal(verdict('npm test & wait $! | tee log.txt', 'github-bash', 'npm test'), 'unknown');
+  assert.equal(verdict('npm test & wait $! | tee log.txt', 'github', 'npm test'), 'cannot');
+});
+
+test('disown makes wait succeed in bash, not in dash', () => {
+  for (const place of ['github', 'github-bash']) {
+    assert.equal(verdict('npm test & disown; wait $!', place, 'npm test'), 'cannot', place);
+  }
+  assert.equal(verdict('npm test & disown; wait $!', 'package', 'npm test'), 'can');
+});
+
+test('dash pipefail changes keep the other set options', () => {
+  const step = 'set -euo pipefail; npm run build; npm test | tee log.txt';
+  const answer = judge(step, 'package', 'npm test');
+  assert.equal(answer.verdict, 'can');
+  const match = answer.reason.match(/`(bash [^`]+)` works on both/);
+  assert.ok(match, answer.reason);
+  assert.match(match[1], /set -eu;/);
+  assert.equal(verdict(match[1], 'package', 'npm run build'), 'can');
+});
+
+test('dash pipefail changes never leave an empty shell block', () => {
+  const step = 'if true; then set -o pipefail; fi; npm test | tee log.txt';
+  const answer = judge(step, 'package', 'npm test');
+  assert.equal(answer.verdict, 'can');
+  const match = answer.reason.match(/`(bash [^`]+)` works on both/);
+  assert.ok(match, answer.reason);
+  assert.match(match[1], /if true; then :; fi; npm test \| tee log\.txt/);
+  assert.equal(parseProblem(match[1]), null);
+});
+
+test('background wait variables follow reassignment, export and unset', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test & p=$!; p=; wait $p', place, 'npm test'), 'cannot', place);
+    assert.equal(verdict('npm test & p=$!; p=; wait "$p"', place, 'npm test'), 'can', place);
+    assert.equal(verdict('npm test & p=$!; unset p; wait $p', place, 'npm test'), 'cannot', place);
+    assert.equal(verdict('npm test & export p=$!; wait $p', place, 'npm test'), 'can', place);
+  }
+});
+
+test('disown is a missing builtin in dash', () => {
+  assert.equal(verdict('npm test & disown', 'package', 'npm test'), 'can');
+  assert.equal(verdict('npm test & wait $!; disown', 'package', 'npm test'), 'can');
+});

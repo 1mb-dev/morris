@@ -3,6 +3,7 @@
 
 const PASS = 0;
 const FAIL = 1;
+const MAX_NESTING = 100;
 
 const BASE_OPTIONS = {
   github: { shell: 'bash', errexit: true, pipefail: false },
@@ -180,6 +181,101 @@ class StepError extends Error {
   }
 }
 
+function skipRawQuoted(text, start, quote) {
+  let j = start + 1;
+  if (quote === "'") {
+    const end = text.indexOf("'", j);
+    return end === -1 ? text.length : end + 1;
+  }
+  while (j < text.length) {
+    if (text[j] === '\\') { j += 2; continue; }
+    if (text[j] === '"') return j + 1;
+    if (text[j] === '`') { j = skipRawBacktick(text, j); continue; }
+    j++;
+  }
+  return text.length;
+}
+
+function skipRawBacktick(text, start) {
+  let j = start + 1;
+  while (j < text.length) {
+    if (text[j] === '\\') { j += 2; continue; }
+    if (text[j] === '`') return j + 1;
+    j++;
+  }
+  return text.length;
+}
+
+function skipRawDollarParen(text, start) {
+  let j = start + 2;
+  let depth = 1;
+  while (j < text.length) {
+    const ch = text[j];
+    if (ch === '\\') { j += 2; continue; }
+    if (ch === "'" || ch === '"') { j = skipRawQuoted(text, j, ch); continue; }
+    if (ch === '`') { j = skipRawBacktick(text, j); continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return j + 1;
+    }
+    j++;
+  }
+  return text.length;
+}
+
+function stripLineContinuations(raw) {
+  if (!raw.includes('\\\n') && !raw.includes('\\\r\n')) return raw;
+  let out = '';
+  let i = 0;
+  let single = false;
+  let double = false;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (single) {
+      out += ch;
+      if (ch === "'") single = false;
+      i++;
+      continue;
+    }
+    if (ch === '\\' && raw[i + 1] === '\n') { i += 2; continue; }
+    if (ch === '\\' && raw[i + 1] === '\r' && raw[i + 2] === '\n') { i += 3; continue; }
+    if (ch === '\\') {
+      out += ch;
+      if (i + 1 < raw.length) {
+        out += raw[i + 1];
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      const end = skipRawBacktick(raw, i);
+      out += raw.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === '(') {
+      const end = skipRawDollarParen(raw, i);
+      out += raw.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (double) {
+      if (ch === '"') double = false;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "'") single = true;
+    else if (ch === '"') double = true;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function isWordDelimiter(ch) {
   return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n'
     || ch === ';' || ch === '&' || ch === '|'
@@ -196,6 +292,26 @@ function lex(source, shell = 'bash') {
 
   const fail = (message, position) => {
     if (!error) error = new StepError(message, position);
+  };
+
+  const skipContinuationAt = (position) => {
+    let j = position;
+    while (j < source.length) {
+      if (source[j] === '\\' && source[j + 1] === '\n') { j += 2; continue; }
+      if (source[j] === '\\' && source[j + 1] === '\r' && source[j + 2] === '\n') { j += 3; continue; }
+      break;
+    }
+    return j;
+  };
+
+  const matchLiteral = (start, literal) => {
+    let p = start;
+    for (let k = 0; k < literal.length; k++) {
+      if (k > 0) p = skipContinuationAt(p);
+      if (source[p] !== literal[k]) return null;
+      p++;
+    }
+    return p;
   };
 
   const readRedir = (start) => {
@@ -304,7 +420,11 @@ function lex(source, shell = 'bash') {
     return -1;
   };
 
-  const collectSubstsInExpansion = (start, end, substs) => {
+  const collectSubstsInExpansion = (start, end, substs, depth = 0) => {
+    if (depth >= MAX_NESTING) {
+      fail('nesting is too deep', start);
+      return;
+    }
     let j = start;
     while (j < end) {
       const c = source[j];
@@ -332,7 +452,7 @@ function lex(source, shell = 'bash') {
             } else if (source[k + 1] === '{') {
               const close = readParameterExpansion(k + 1);
               if (close !== -1 && close <= end) {
-                collectSubstsInExpansion(k + 2, close - 1, substs);
+                collectSubstsInExpansion(k + 2, close - 1, substs, depth + 1);
                 k = close;
                 continue;
               }
@@ -356,7 +476,7 @@ function lex(source, shell = 'bash') {
         } else if (source[j + 1] === '{') {
           const close = readParameterExpansion(j + 1);
           if (close !== -1 && close <= end) {
-            collectSubstsInExpansion(j + 2, close - 1, substs);
+            collectSubstsInExpansion(j + 2, close - 1, substs, depth + 1);
             j = close;
             continue;
           }
@@ -453,6 +573,10 @@ function lex(source, shell = 'bash') {
               j += 2;
               continue;
             }
+            if (next === '\r' && source[j + 2] === '\n') {
+              j += 3;
+              continue;
+            }
             parts.push({ kind: 'plain', text: '\\' });
             if (staticSoFar) literalText += '\\';
             j++;
@@ -498,7 +622,6 @@ function lex(source, shell = 'bash') {
       }
 
       if (ch === '\\') {
-        quoted = true;
         const next = source[j + 1];
         if (next === undefined) {
           fail('line ends with a backslash', j);
@@ -508,6 +631,11 @@ function lex(source, shell = 'bash') {
           j += 2;
           continue;
         }
+        if (next === '\r' && source[j + 2] === '\n') {
+          j += 3;
+          continue;
+        }
+        quoted = true;
         parts.push({ kind: 'esc', text: next });
         if (staticSoFar) literalText += next;
         j += 2;
@@ -548,7 +676,7 @@ function lex(source, shell = 'bash') {
     }
 
     if (j === start) return { token: null, end: j };
-    const raw = source.slice(start, j);
+    const raw = stripLineContinuations(source.slice(start, j));
     const staticValue = dynamic ? null : literalText;
     const pure = !quoted && !dynamic && raw === staticValue;
     const firstPart = parts[0];
@@ -560,6 +688,7 @@ function lex(source, shell = 'bash') {
       token: {
         type: 'word',
         raw,
+        sourceLength: j - start,
         parts,
         staticValue,
         pure,
@@ -573,11 +702,12 @@ function lex(source, shell = 'bash') {
   };
 
   const readDollar = (start, parts, substs, markDynamic) => {
-    const next = source[start + 1];
+    const nextPos = skipContinuationAt(start + 1);
+    const next = source[nextPos];
     if (next === '(') {
-      if (source[start + 2] === '(') {
+      if (source[skipContinuationAt(nextPos + 1)] === '(') {
         // Arithmetic expansion: skip balanced parens, no commands.
-        let j = start + 3;
+        let j = skipContinuationAt(nextPos + 1) + 1;
         let depth = 2;
         while (j < source.length && depth > 0) {
           if (source[j] === '\\') { j += 2; continue; }
@@ -593,7 +723,7 @@ function lex(source, shell = 'bash') {
         parts.push({ kind: 'exp', raw: source.slice(start, j) });
         return j;
       }
-      const sub = readCommandSubstitution(start + 1);
+      const sub = readCommandSubstitution(nextPos);
       if (!sub) {
         fail('command substitution `$(` is not closed', start);
         return null;
@@ -604,18 +734,18 @@ function lex(source, shell = 'bash') {
       return sub.end;
     }
     if (next === '{') {
-      const end = readParameterExpansion(start + 1);
+      const end = readParameterExpansion(nextPos);
       if (end === -1) {
         fail('parameter expansion `${` is not closed', start);
         return null;
       }
-      collectSubstsInExpansion(start + 2, end - 1, substs);
+      collectSubstsInExpansion(nextPos + 1, end - 1, substs);
       markDynamic();
       parts.push({ kind: 'exp', raw: source.slice(start, end) });
       return end;
     }
     if (next !== undefined && /[A-Za-z0-9_@*?#!$-]/.test(next)) {
-      let j = start + 1;
+      let j = nextPos;
       if (/[A-Za-z_]/.test(next)) {
         while (j < source.length && /[A-Za-z0-9_]/.test(source[j])) j++;
       } else {
@@ -663,9 +793,12 @@ function lex(source, shell = 'bash') {
       i++;
       continue;
     }
-    if (ch === '\\' && source[i + 1] === '\n') {
-      i += 2;
-      continue;
+    if (ch === '\\') {
+      const after = skipContinuationAt(i);
+      if (after !== i) {
+        i = after;
+        continue;
+      }
     }
     if (ch === '\n') {
       tokens.push({ type: 'op', raw: '\n', position: i });
@@ -712,18 +845,23 @@ function lex(source, shell = 'bash') {
       }
     }
 
-    const two = source.slice(i, i + 2);
-    const three = source.slice(i, i + 3);
-    if (three === ';;&') {
+    const threeEnd = matchLiteral(i, ';;&');
+    if (threeEnd !== null) {
       tokens.push({ type: 'op', raw: ';;&', position: i });
-      i += 3;
+      i = threeEnd;
       continue;
     }
-    if (two === '&&' || two === '||' || two === '|&' || two === ';;' || two === ';&') {
-      tokens.push({ type: 'op', raw: two, position: i });
-      i += 2;
-      continue;
+    let matchedTwo = false;
+    for (const op of ['&&', '||', '|&', ';;', ';&']) {
+      const opEnd = matchLiteral(i, op);
+      if (opEnd !== null) {
+        tokens.push({ type: 'op', raw: op, position: i });
+        i = opEnd;
+        matchedTwo = true;
+        break;
+      }
     }
+    if (matchedTwo) continue;
     if (ch === '|' || ch === '&' || ch === ';' || ch === '(' || ch === ')') {
       tokens.push({ type: 'op', raw: ch, position: i });
       i++;
@@ -764,6 +902,7 @@ class Parser {
     this.collected = [];
     this.seen = new Set();
     this.nestedError = null;
+    this.depth = 0;
   }
 
   peek(offset = 0) {
@@ -870,7 +1009,18 @@ class Parser {
   parseCommand() {
     const token = this.peek();
     if (!token) throw new ParseError('command expected', this.source.length);
+    if (this.depth >= MAX_NESTING) {
+      throw new ParseError('nesting is too deep', token.position);
+    }
+    this.depth++;
+    try {
+      return this.parseCommandInner(token);
+    } finally {
+      this.depth--;
+    }
+  }
 
+  parseCommandInner(token) {
     if (this.isOp(token, '(')) {
       this.advance();
       const body = this.parseList([], [')']);
@@ -1210,24 +1360,38 @@ class Parser {
   }
 }
 
+let activeParseDepth = 0;
+
 function parseShellWithAst(source, collect = true, shell = 'bash') {
-  const lexed = lex(source, shell);
-  const parser = new Parser(lexed.tokens, source, collect, shell);
-  let ast = { type: 'list', items: [] };
-  let parseError = null;
-  try {
-    ast = parser.parseProgram();
-  } catch (error) {
-    if (error instanceof StepError) parseError = error;
-    else throw error;
+  if (activeParseDepth >= MAX_NESTING) {
+    return {
+      ast: { type: 'list', items: [] },
+      collected: [],
+      error: new StepError('nesting is too deep', 0),
+    };
   }
-  const errors = [lexed.error, parseError, parser.nestedError].filter(Boolean);
-  errors.sort((a, b) => (a.position || 0) - (b.position || 0));
-  return {
-    ast,
-    collected: parser.collected,
-    error: errors[0] || null,
-  };
+  activeParseDepth++;
+  try {
+    const lexed = lex(source, shell);
+    const parser = new Parser(lexed.tokens, source, collect, shell);
+    let ast = { type: 'list', items: [] };
+    let parseError = null;
+    try {
+      ast = parser.parseProgram();
+    } catch (error) {
+      if (error instanceof StepError) parseError = error;
+      else throw error;
+    }
+    const errors = [lexed.error, parseError, parser.nestedError].filter(Boolean);
+    errors.sort((a, b) => (a.position || 0) - (b.position || 0));
+    return {
+      ast,
+      collected: parser.collected,
+      error: errors[0] || null,
+    };
+  } finally {
+    activeParseDepth--;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,6 +1412,39 @@ function basename(path) {
   const cleaned = path.replace(/\/+$/, '');
   const at = cleaned.lastIndexOf('/');
   return at === -1 ? cleaned : cleaned.slice(at + 1);
+}
+
+function wordIsLastBackground(word) {
+  return /^(?:"(?:\$!|\$\{!\})"|\$!|\$\{!\})$/.test(word.raw);
+}
+
+function variableNameFromToken(word) {
+  const match = word.raw.match(/^(?:"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"|\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)))$/);
+  return match ? (match[1] || match[2] || match[3] || match[4]) : null;
+}
+
+function assignmentTokenParts(raw) {
+  const match = raw.match(/^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/);
+  return match ? { name: match[1], value: match[2] } : null;
+}
+
+function valueIsLastBackground(value) {
+  return /^(?:"(?:\$!|\$\{!\})"|\$!|\$\{!\})$/.test(value);
+}
+
+function isWaitLastSimple(node) {
+  if (!node || node.type !== 'simple' || node.words.length === 0) return false;
+  const first = node.words[0];
+  const name = first.staticValue !== null ? basename(first.staticValue) : null;
+  return name === 'wait' && node.words.slice(1).some(wordIsLastBackground);
+}
+
+function nodeStartsWithWaitLast(node) {
+  if (!node) return false;
+  if (node.type === 'simple') return isWaitLastSimple(node);
+  if (node.type === 'pipeline') return node.commands.length > 0 && nodeStartsWithWaitLast(node.commands[0]);
+  if (node.type === 'andor') return nodeStartsWithWaitLast(node.first);
+  return false;
 }
 
 function analyzeShellCommand(node) {
@@ -1353,7 +1550,8 @@ function analyzeShellCommand(node) {
 // ---------------------------------------------------------------------------
 // Evaluator
 
-let nextEnvId = 1;
+const functionIds = new WeakMap();
+let nextFunctionId = 1;
 
 function makeEnv(options) {
   return {
@@ -1361,7 +1559,8 @@ function makeEnv(options) {
     errexit: options.errexit,
     pipefail: options.pipefail,
     functions: new Map(),
-    id: nextEnvId++,
+    lastBackground: null,
+    backgroundVars: new Map(),
   };
 }
 
@@ -1371,8 +1570,30 @@ function envWith(env, changes) {
     errexit: changes.errexit ?? env.errexit,
     pipefail: changes.pipefail ?? env.pipefail,
     functions: changes.functions ?? env.functions,
-    id: nextEnvId++,
+    lastBackground: Object.prototype.hasOwnProperty.call(changes, 'lastBackground')
+      ? changes.lastBackground
+      : env.lastBackground,
+    backgroundVars: Object.prototype.hasOwnProperty.call(changes, 'backgroundVars')
+      ? changes.backgroundVars
+      : env.backgroundVars,
   };
+}
+
+function backgroundCodesKey(codes) {
+  return codes === null || codes === undefined ? '-' : codes.join('');
+}
+
+function envStateKey(env) {
+  let functionId = functionIds.get(env.functions);
+  if (!functionId) {
+    functionId = nextFunctionId++;
+    functionIds.set(env.functions, functionId);
+  }
+  const vars = [...env.backgroundVars.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, codes]) => `${name}=${backgroundCodesKey(codes)}`)
+    .join(';');
+  return `${env.shell}|${env.errexit ? 1 : 0}|${env.pipefail ? 1 : 0}|${backgroundCodesKey(env.lastBackground)}|${vars}|${functionId}`;
 }
 
 function outcome(code, env, flags = {}) {
@@ -1388,7 +1609,7 @@ function dedupeOutcomes(list) {
   const seen = new Set();
   const out = [];
   for (const item of list) {
-    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${item.env.id}`;
+    const key = `${item.code}|${item.fatal ? 1 : 0}|${item.exempt ? 1 : 0}|${envStateKey(item.env)}`;
     if (!seen.has(key)) {
       seen.add(key);
       out.push(item);
@@ -1426,8 +1647,10 @@ function evalNode(node, env, ctx, chosen) {
       return evalSimple(node, env, ctx, chosen);
     case 'conditional':
       return evalConditional(node, env, ctx, chosen);
-    case 'background':
-      return [{ ...outcome(PASS, env), env }];
+    case 'background': {
+      const inner = evalNode(node.command, env, ctx, chosen);
+      return [outcome(PASS, envWith(env, { lastBackground: codeSet(inner) }))];
+    }
     case 'if':
       return evalIf(node, env, ctx, chosen);
     case 'while':
@@ -1547,8 +1770,9 @@ function evalPipeline(node, env, ctx, chosen) {
   }
 
   const componentCodes = [];
+  const componentCtx = { ...ctx, inSubshell: true };
   for (const command of node.commands) {
-    const outcomes = evalNode(command, env, ctx, chosen);
+    const outcomes = evalNode(command, env, componentCtx, chosen);
     componentCodes.push(codeSet(outcomes));
   }
 
@@ -1611,6 +1835,76 @@ function evalSimple(node, env, ctx, chosen) {
     return evalExit(node, env, ctx);
   }
 
+  if (name === 'wait') {
+    const args = node.words.slice(1);
+    if (args.length === 0) return [outcome(PASS, env)];
+    if (env.shell === 'bash' && ctx.inSubshell) {
+      return [outcome(PASS, env), outcome(FAIL, env)];
+    }
+    if (args.length > 1) return [outcome(PASS, env), outcome(FAIL, env)];
+    const word = args[0];
+    if (wordIsLastBackground(word)) {
+      if (env.lastBackground) {
+        return applyErrexit(env.lastBackground.map((code) => outcome(code, env)), ctx);
+      }
+      return [outcome(PASS, env)];
+    }
+    const varName = variableNameFromToken(word);
+    if (varName) {
+      if (env.backgroundVars.has(varName)) {
+        const codes = env.backgroundVars.get(varName);
+        if (codes === null) {
+          if (word.raw.startsWith('"') || word.raw.startsWith("'")) {
+            return applyErrexit([outcome(FAIL, env)], ctx);
+          }
+          return [outcome(PASS, env)];
+        }
+        return applyErrexit(codes.map((code) => outcome(code, env)), ctx);
+      }
+      return [outcome(PASS, env), outcome(FAIL, env)];
+    }
+    if (word.staticValue === null) return [outcome(PASS, env), outcome(FAIL, env)];
+    return [outcome(PASS, env)];
+  }
+
+  if (name === 'disown') {
+    if (env.shell === 'bash') {
+      const lastBackground = env.lastBackground ? [PASS] : env.lastBackground;
+      const backgroundVars = new Map();
+      for (const [key, codes] of env.backgroundVars) {
+        backgroundVars.set(key, codes ? [PASS] : codes);
+      }
+      return [outcome(PASS, envWith(env, { lastBackground, backgroundVars }))];
+    }
+    return applyErrexit([outcome(FAIL, env)], ctx);
+  }
+
+  if (literalName === 'export' || literalName === 'readonly') {
+    const backgroundVars = new Map(env.backgroundVars);
+    for (const word of node.words.slice(1)) {
+      const parts = assignmentTokenParts(word.raw);
+      if (!parts) continue;
+      if (valueIsLastBackground(parts.value)) {
+        backgroundVars.set(parts.name, env.lastBackground ?? [PASS]);
+      } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
+        backgroundVars.set(parts.name, null);
+      } else {
+        backgroundVars.delete(parts.name);
+      }
+    }
+    return [outcome(PASS, envWith(env, { backgroundVars }))];
+  }
+
+  if (literalName === 'unset') {
+    const backgroundVars = new Map(env.backgroundVars);
+    for (const word of node.words.slice(1)) {
+      const value = word.staticValue;
+      if (value === null || value.startsWith('-')) continue;
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) backgroundVars.set(value, null);
+    }
+    return [outcome(PASS, envWith(env, { backgroundVars }))];
+  }
+
   if (name && env.functions.has(name)) {
     return evalFunctionCall(name, node, env, ctx, chosen);
   }
@@ -1671,22 +1965,36 @@ function evalConditional(node, env, ctx, chosen) {
 }
 
 function evalAssignment(node, env, ctx, chosen) {
+  let nextEnv = env;
+  for (const token of node.assignments) {
+    const parts = assignmentTokenParts(token.raw);
+    if (!parts) continue;
+    const backgroundVars = new Map(nextEnv.backgroundVars);
+    if (valueIsLastBackground(parts.value)) {
+      backgroundVars.set(parts.name, nextEnv.lastBackground ?? [PASS]);
+    } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
+      backgroundVars.set(parts.name, null);
+    } else {
+      backgroundVars.delete(parts.name);
+    }
+    nextEnv = envWith(nextEnv, { backgroundVars });
+  }
   let lastSubSource = null;
   for (const token of node.wordTokens) {
     for (const sub of token.substs) lastSubSource = sub.source;
   }
   let codes = [PASS];
   if (lastSubSource !== null) {
-    const parsed = parseShellWithAst(lastSubSource, false, env.shell);
+    const parsed = parseShellWithAst(lastSubSource, false, nextEnv.shell);
     if (parsed.error) {
       codes = [FAIL];
     } else {
-      const innerEnv = envWith(env, { errexit: false });
+      const innerEnv = envWith(nextEnv, { errexit: false });
       const innerOutcomes = evalNode(parsed.ast, innerEnv, { ignoreErrexit: false, lastCode: PASS, chosenFails: ctx.chosenFails, missing: ctx.missing, dashPipefailSupport: ctx.dashPipefailSupport }, chosen);
       codes = codeSet(innerOutcomes);
     }
   }
-  const results = codes.map((code) => outcome(code, env));
+  const results = codes.map((code) => outcome(code, nextEnv));
   return applyErrexit(dedupeOutcomes(results), ctx);
 }
 
@@ -1940,7 +2248,7 @@ function globMatch(pattern, text) {
 }
 
 function evalSubshell(node, env, ctx, chosen) {
-  const bodyOutcomes = evalNode(node.body, env, ctx, chosen);
+  const bodyOutcomes = evalNode(node.body, env, { ...ctx, inSubshell: true }, chosen);
   const collapsed = [];
   for (const item of bodyOutcomes) {
     const normal = outcome(item.code, env);
@@ -2427,36 +2735,70 @@ function inspectDashPipefail(ast, chosen, rootShell) {
   return { events, hits };
 }
 
-function removeSourceSpans(source, spans) {
-  let out = source;
-  const ordered = [...spans].sort((a, b) => b.start - a.start);
-  for (const span of ordered) {
-    let start = span.start;
-    let end = span.end;
-    while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
-    if (out[end] === ';' || out[end] === '\n') {
-      end++;
-      while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
-    } else if (out[end] === '&' && out[end + 1] === '&') {
-      end += 2;
-      while (end < out.length && (out[end] === ' ' || out[end] === '\t')) end++;
-    } else {
-      while (start > 0 && (out[start - 1] === ' ' || out[start - 1] === '\t')) start--;
-      if (start > 0 && (out[start - 1] === ';' || out[start - 1] === '\n')) start--;
+function setCommandWithoutPipefail(node) {
+  const args = node.words.slice(1);
+  const outArgs = [];
+  let removed = false;
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index];
+    const value = token.staticValue;
+    if (value === null) {
+      outArgs.push(token.raw);
+      continue;
     }
-    out = out.slice(0, start) + out.slice(end);
+    if (value === '--') {
+      outArgs.push(...args.slice(index).map((item) => item.raw));
+      break;
+    }
+    if (value.length < 2 || (value[0] !== '-' && value[0] !== '+')) {
+      outArgs.push(token.raw);
+      continue;
+    }
+    const sign = value[0];
+    const cluster = value.slice(1);
+    let nextCluster = '';
+    for (let at = 0; at < cluster.length; at++) {
+      const ch = cluster[at];
+      if (ch !== 'o') {
+        nextCluster += ch;
+        continue;
+      }
+      let optionName;
+      let embedded = false;
+      if (at + 1 < cluster.length) {
+        optionName = cluster.slice(at + 1);
+        embedded = true;
+      } else {
+        const next = args[index + 1];
+        optionName = next ? next.staticValue : null;
+      }
+      if (optionName === 'pipefail') {
+        removed = true;
+        if (!embedded) index++;
+        at = cluster.length;
+        continue;
+      }
+      if (embedded) {
+        nextCluster += cluster.slice(at);
+        at = cluster.length;
+        continue;
+      }
+      nextCluster += 'o';
+    }
+    if (nextCluster.length) outArgs.push(sign + nextCluster);
   }
-  return out;
+  if (!removed) return null;
+  return outArgs.length ? `set ${outArgs.join(' ')}` : null;
 }
 
 function stripPipefailSetsFromSource(source, shell) {
   const parsed = parseShellWithAst(source, false, shell);
   if (parsed.error) return source;
-  const spans = [];
-  const visit = (node) => {
+  const replacements = [];
+  const visit = (node, allowRemove = false) => {
     if (!node) return;
     if (Array.isArray(node)) {
-      for (const item of node) visit(item);
+      for (const item of node) visit(item, allowRemove);
       return;
     }
     switch (node.type) {
@@ -2464,54 +2806,95 @@ function stripPipefailSetsFromSource(source, shell) {
         if (shell === 'dash' && setPipefailInfo(node)) {
           const first = node.words[0];
           const last = node.words[node.words.length - 1];
-          spans.push({ start: first.position, end: last.position + last.raw.length });
+          const kept = setCommandWithoutPipefail(node);
+          replacements.push({
+            start: first.position,
+            end: last.position + last.sourceLength,
+            text: kept || (allowRemove ? null : ':'),
+          });
         }
         break;
       }
-      case 'list':
-        visit(node.items);
+      case 'list': {
+        const canRemoveItem = node.items.length > 1;
+        for (const item of node.items) visit(item, canRemoveItem);
         break;
+      }
       case 'andor':
-        visit(node.first);
-        for (const item of node.rest) visit(item.pipeline);
+        visit(node.first, false);
+        for (const item of node.rest) visit(item.pipeline, false);
         break;
       case 'pipeline':
-        visit(node.commands);
+        if (node.commands.length === 1 && !node.negate) {
+          visit(node.commands[0], allowRemove);
+        } else {
+          for (const command of node.commands) visit(command, false);
+        }
         break;
       case 'background':
-        visit(node.command);
+        visit(node.command, false);
         break;
       case 'group':
       case 'subshell':
-        visit(node.body);
+        visit(node.body, false);
         break;
       case 'if':
         for (const clause of node.clauses) {
-          visit(clause.cond);
-          visit(clause.body);
+          visit(clause.cond, false);
+          visit(clause.body, false);
         }
-        if (node.elseBody) visit(node.elseBody);
+        if (node.elseBody) visit(node.elseBody, false);
         break;
       case 'while':
-        visit(node.cond);
-        visit(node.body);
+        visit(node.cond, false);
+        visit(node.body, false);
         break;
       case 'for':
-        visit(node.body);
+        visit(node.body, false);
         break;
       case 'case':
-        for (const arm of node.arms) visit(arm.body);
+        for (const arm of node.arms) visit(arm.body, false);
         break;
       case 'function':
-        visit(node.body);
+        visit(node.body, false);
         break;
       default:
         break;
     }
   };
-  visit(parsed.ast);
-  if (!spans.length) return source;
-  return removeSourceSpans(source, spans);
+  visit(parsed.ast, false);
+  if (!replacements.length) return source;
+  const skipSpace = (text, index) => {
+    let at = index;
+    while (at < text.length) {
+      if (text[at] === ' ' || text[at] === '\t') { at++; continue; }
+      if (text[at] === '\\' && text[at + 1] === '\n') { at += 2; continue; }
+      if (text[at] === '\\' && text[at + 1] === '\r' && text[at + 2] === '\n') { at += 3; continue; }
+      break;
+    }
+    return at;
+  };
+  let out = source;
+  for (const replacement of replacements.sort((a, b) => b.start - a.start)) {
+    if (replacement.text !== null) {
+      out = out.slice(0, replacement.start) + replacement.text + out.slice(replacement.end);
+      continue;
+    }
+    let start = replacement.start;
+    let end = skipSpace(out, replacement.end);
+    if (out[end] === ';' || out[end] === '\n') {
+      end++;
+      end = skipSpace(out, end);
+    } else if (out[end] === '&' && out[end + 1] === '&') {
+      end += 2;
+      end = skipSpace(out, end);
+    } else {
+      while (start > 0 && (out[start - 1] === ' ' || out[start - 1] === '\t')) start--;
+      if (start > 0 && (out[start - 1] === ';' || out[start - 1] === '\n')) start--;
+    }
+    out = out.slice(0, start) + out.slice(end);
+  }
+  return out;
 }
 
 function replaceDashShellCommands(source, shell) {
@@ -2535,7 +2918,7 @@ function replaceDashShellCommands(source, shell) {
           const last = node.words[node.words.length - 1];
           replacements.push({
             start: first.position,
-            end: last.position + last.raw.length,
+            end: last.position + last.sourceLength,
             text: `bash -o pipefail -c '${quoteForReason(innerSource)}'`,
           });
         }
@@ -2825,7 +3208,7 @@ function explain({ verdict, ast, chosen, place, source, options }) {
     }
 
     const background = findBackground(ast, chosen);
-    if (background) {
+    if (background && !backgroundCheckWaited(ast, chosen)) {
       if (place === 'package') {
         const amp = source.match(/&>>?/);
         if (amp) {
@@ -2920,35 +3303,47 @@ function pipelineAlwaysFails(pipeline) {
 }
 
 function findOrAbsorb(ast, chosen, out = null) {
-  const visit = (node) => {
+  function visitAndOr(node, initialLeftHasChosen) {
+    let leftHasChosen = initialLeftHasChosen ?? findSimpleCommands(node.first, chosen).length > 0;
+    for (const item of node.rest) {
+      if (out !== null) return;
+      if (item.op === '||' && leftHasChosen && !pipelineAlwaysFails(item.pipeline)) {
+        const rightHints = nodeCommandHints(item.pipeline);
+        if (rightHints.length === 1) {
+          out = rightHints[0];
+          return;
+        }
+      }
+      const rightHasChosen = findSimpleCommands(item.pipeline, chosen).length > 0;
+      leftHasChosen = leftHasChosen || rightHasChosen;
+      visit(item.pipeline);
+    }
+    visit(node.first);
+  }
+
+  function visit(node) {
     if (out !== null || !node) return;
     if (Array.isArray(node)) { node.forEach(visit); return; }
-    if (node.type === 'andor') {
-      let leftHasChosen = findSimpleCommands(node.first, chosen).length > 0;
-      for (const item of node.rest) {
+    if (node.type === 'andor') { visitAndOr(node); return; }
+    if (node.type === 'list') {
+      let waiting = false;
+      for (const item of node.items) {
         if (out !== null) return;
-        if (item.op === '||' && leftHasChosen && !pipelineAlwaysFails(item.pipeline)) {
-          const rightHints = nodeCommandHints(item.pipeline);
-          if (rightHints.length === 1) {
-            out = rightHints[0];
-            return;
+        if (waiting && item.type === 'andor' && nodeStartsWithWaitLast(item.first)) {
+          visitAndOr(item, true);
+          waiting = false;
+        } else {
+          visit(item);
+          if (item.type === 'background') {
+            waiting = findSimpleCommands(item.command, chosen).length > 0;
+          } else if (nodeStartsWithWaitLast(item)) {
+            waiting = false;
           }
         }
-        const rightHasChosen = findSimpleCommands(item.pipeline, chosen).length > 0;
-        leftHasChosen = leftHasChosen || rightHasChosen;
-        visit(item.pipeline);
       }
-      visit(node.first);
       return;
     }
-    for (const key of ['list', 'andor', 'pipeline']) {
-      if (node.type === key) {
-        if (key === 'list') visit(node.items);
-        else if (key === 'andor') visit([node.first, ...node.rest.map((i) => i.pipeline)]);
-        else visit(node.commands);
-        return;
-      }
-    }
+    if (node.type === 'pipeline') { visit(node.commands); return; }
     if (node.type === 'if') {
       node.clauses.forEach((clause) => { visit(clause.cond); visit(clause.body); });
       if (node.elseBody) visit(node.elseBody);
@@ -2957,7 +3352,7 @@ function findOrAbsorb(ast, chosen, out = null) {
     } else if (node.type === 'background') {
       visit(node.command);
     }
-  };
+  }
   visit(ast);
   return out;
 }
@@ -2985,6 +3380,86 @@ function findNegation(ast, chosen, found = false) {
   };
   visit(ast);
   return found;
+}
+
+function backgroundCheckWaited(ast, chosen) {
+  const state = { waiting: false, vars: new Map() };
+  const visit = (node) => {
+    if (!node) return false;
+    if (Array.isArray(node)) return node.some(visit);
+    switch (node.type) {
+      case 'list':
+        return node.items.some(visit);
+      case 'andor':
+        return visit(node.first) || node.rest.some((item) => visit(item.pipeline));
+      case 'pipeline':
+        return node.commands.some(visit);
+      case 'background':
+        state.waiting = findSimpleCommands(node.command, chosen).length > 0;
+        return false;
+      case 'simple': {
+        if (node.words.length) {
+          const first = node.words[0];
+          const name = first.staticValue !== null ? basename(first.staticValue) : null;
+          if (name === 'disown') {
+            state.waiting = false;
+            state.vars.clear();
+            return false;
+          }
+          if (name === 'wait') {
+            for (const arg of node.words.slice(1)) {
+              if (wordIsLastBackground(arg)) {
+                if (state.waiting) return true;
+              } else {
+                const varName = variableNameFromToken(arg);
+                if (varName && state.vars.get(varName)) return true;
+              }
+            }
+            return false;
+          }
+          if (name === 'export' || name === 'readonly') {
+            for (const word of node.words.slice(1)) {
+              const parts = assignmentTokenParts(word.raw);
+              if (!parts) continue;
+              if (valueIsLastBackground(parts.value)) state.vars.set(parts.name, state.waiting);
+              else state.vars.delete(parts.name);
+            }
+            return false;
+          }
+          if (name === 'unset') {
+            for (const word of node.words.slice(1)) {
+              if (word.staticValue && !word.staticValue.startsWith('-')) state.vars.delete(word.staticValue);
+            }
+            return false;
+          }
+        }
+        for (const token of node.assignments) {
+          const parts = assignmentTokenParts(token.raw);
+          if (!parts) continue;
+          if (valueIsLastBackground(parts.value)) state.vars.set(parts.name, state.waiting);
+          else state.vars.delete(parts.name);
+        }
+        return false;
+      }
+      case 'group':
+      case 'subshell':
+        return visit(node.body);
+      case 'if':
+        return node.clauses.some((clause) => visit(clause.cond) || visit(clause.body))
+          || (node.elseBody ? visit(node.elseBody) : false);
+      case 'while':
+        return visit(node.cond) || visit(node.body);
+      case 'for':
+        return visit(node.body);
+      case 'case':
+        return node.arms.some((arm) => visit(arm.body));
+      case 'function':
+        return visit(node.body);
+      default:
+        return false;
+    }
+  };
+  return visit(ast);
 }
 
 function findBackground(ast, chosen, found = false) {
@@ -3059,9 +3534,12 @@ export function judge(step, place, command) {
   const parsed = parseShellWithAst(unwrapped.source, true, shell);
 
   if (parsed.error) {
+    const tooDeep = parsed.error.message.includes('nesting is too deep');
     return {
       verdict: 'unknown',
-      reason: `The shell can't parse the step: ${parsed.error.message}.`,
+      reason: tooDeep
+        ? 'The step is nested too deeply to check.'
+        : `The shell can't parse the step: ${parsed.error.message}.`,
     };
   }
 
