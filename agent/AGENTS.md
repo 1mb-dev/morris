@@ -17,6 +17,7 @@ This is the engineering playbook, cut to what every job needs. The rest is in th
 ## Done is shown
 - New code has tests: the normal path, the edges, and nil, empty and error.
 - Say "done" only with the command you ran and what it printed. It must check what the user will meet, not an exit code alone.
+- If you haven't opened or run it the way its user will, say so in one sentence before you call it done or ready, with what they should look at. Testing a page's script isn't opening the page.
 - Trust a check only after it has failed once for the right reason.
 - A bug diagnosis or review finding is a claim until you confirm it in the code or by running it.
 - Never leave a known bug, a failing or flaky test, or a warning unmentioned.
