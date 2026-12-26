@@ -74,20 +74,72 @@ function nodeHasExpression(node) {
   }
 }
 
+function packageScriptLines(step) {
+  const lines = step.trim().split(/\r?\n/).filter((line) => line.trim() !== '');
+  if (!lines.length) return null;
+  const scripts = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const match = line.match(/^("(?:[^"\\]|\\.)*")[ \t]*:[ \t]*("(?:[^"\\]|\\.)*")[ \t]*,?$/);
+    if (!match) return null;
+    try {
+      const name = JSON.parse(match[1]);
+      const value = JSON.parse(match[2]);
+      if (typeof name !== 'string' || typeof value !== 'string') return null;
+      scripts.push({ name, source: value });
+    } catch {
+      return null;
+    }
+  }
+  return scripts;
+}
+
+function findRunLine(step) {
+  const lines = step.split('\n');
+  let offset = 0;
+  for (const raw of lines) {
+    const line = raw.replace(/\r$/, '');
+    const runLine = line.match(/^([ \t]*)(?:-[ \t]+)?run[ \t]*:[ \t]*([^\r\n]*)$/);
+    if (runLine) {
+      return {
+        lineStart: offset,
+        baseIndent: runLine[1].length,
+        rest: runLine[2],
+        lineEnd: offset + raw.length,
+      };
+    }
+    if (line.trim() !== '' && !/^[ \t]*(?:-[ \t]+)?[A-Za-z_][A-Za-z0-9_-]*[ \t]*:/.test(line)) {
+      return null;
+    }
+    offset += raw.length + 1;
+  }
+  return null;
+}
+
 function unwrapStep(step) {
   if (typeof step !== 'string') throw new Error('Step must be a string.');
 
-  const runMatch = step.match(/^[ \t]*(?:-[ \t]+)?run[ \t]*:[ \t]*/);
-  if (runMatch) {
-    const keyLineStart = runMatch[0].length;
-    const firstLineEnd = step.indexOf('\n');
-    const lineEnd = firstLineEnd === -1 ? step.length : firstLineEnd;
-    const rest = step.slice(keyLineStart, lineEnd).replace(/\r$/, '');
+  const scripts = packageScriptLines(step);
+  if (scripts) {
+    if (scripts.length === 1) return { source: scripts[0].source, error: null };
+    return {
+      source: scripts.map((script) => script.source).join('\n'),
+      scripts,
+      error: null,
+    };
+  }
+
+  const foundRun = findRunLine(step);
+  if (foundRun) {
+    const runLineStart = foundRun.lineStart;
+    const baseIndent = foundRun.baseIndent;
+    const rest = foundRun.rest;
     const trimmed = rest.trim();
+    const lineEnd = foundRun.lineEnd;
+    const firstLineEnd = step.indexOf('\n', lineEnd);
 
     const isBlockScalar = /^[|>][+-]?\d?$/.test(trimmed);
     if (isBlockScalar || (trimmed === '' && firstLineEnd !== -1)) {
-      const baseIndent = (runMatch[0].match(/^[ \t]*/) || [''])[0].length;
       const lines = firstLineEnd === -1 ? [] : step.slice(firstLineEnd + 1).split('\n');
       const gathered = [];
       for (const rawLine of lines) {
@@ -134,16 +186,6 @@ function unwrapStep(step) {
       source = source.replace(/[ \t]+#.*$/, '').trim();
     }
     return { source, error: null };
-  }
-
-  const packageMatch = step.trim().match(/^("(?:[^"\\]|\\.)*")[ \t]*:[ \t]*("(?:[^"\\]|\\.)*")[ \t]*,?$/);
-  if (packageMatch) {
-    try {
-      const value = JSON.parse(packageMatch[2]);
-      if (typeof value === 'string') return { source: value, error: null };
-    } catch {
-      // Fall through and let the shell parser see it as text.
-    }
   }
 
   return { source: step, error: null };
@@ -969,14 +1011,19 @@ class Parser {
     return { type: 'list', items };
   }
 
+  skipNewlines() {
+    while (this.isOp(this.peek(), '\n')) this.advance();
+  }
+
   parseAndOr() {
     const first = this.parsePipeline();
     const rest = [];
     while (this.isOp(this.peek(), '&&') || this.isOp(this.peek(), '||')) {
       const operator = this.advance();
       const op = operator.raw;
+      this.skipNewlines();
       const next = this.peek();
-      if (!next || (next.type === 'op' && [';', '\n', '&', '|', '|&', '&&', '||', ')'].includes(next.raw))) {
+      if (!next || (next.type === 'op' && [';', '&', '|', '|&', '&&', '||', ')'].includes(next.raw))) {
         throw new ParseError(`\`${op}\` has no command after it`, operator.position);
       }
       const pipeline = this.parsePipeline();
@@ -998,7 +1045,8 @@ class Parser {
     const commands = [this.parseCommand()];
     while (this.isOp(this.peek(), '|') || this.isOp(this.peek(), '|&')) {
       const op = this.advance();
-      if (this.atEnd() || this.isOp(this.peek(), ';') || this.isOp(this.peek(), '\n')) {
+      this.skipNewlines();
+      if (this.atEnd() || this.isOp(this.peek(), ';')) {
         throw new ParseError(`\`${op.raw}\` has no command after it`, op.position);
       }
       commands.push(this.parseCommand());
@@ -1432,6 +1480,14 @@ function valueIsLastBackground(value) {
   return /^(?:"(?:\$!|\$\{!\})"|\$!|\$\{!\})$/.test(value);
 }
 
+function wordIsStatus(word) {
+  return Boolean(word) && /^(?:"(?:\$\?|\$\{\?\})"|\$\?|\$\{\?\})$/.test(word.raw);
+}
+
+function valueIsStatus(value) {
+  return /^(?:"(?:\$\?|\$\{\?\})"|\$\?|\$\{\?\})$/.test(value);
+}
+
 function isWaitLastSimple(node) {
   if (!node || node.type !== 'simple' || node.words.length === 0) return false;
   const first = node.words[0];
@@ -1561,6 +1617,7 @@ function makeEnv(options) {
     functions: new Map(),
     lastBackground: null,
     backgroundVars: new Map(),
+    statusVars: new Map(),
   };
 }
 
@@ -1576,6 +1633,9 @@ function envWith(env, changes) {
     backgroundVars: Object.prototype.hasOwnProperty.call(changes, 'backgroundVars')
       ? changes.backgroundVars
       : env.backgroundVars,
+    statusVars: Object.prototype.hasOwnProperty.call(changes, 'statusVars')
+      ? changes.statusVars
+      : env.statusVars,
   };
 }
 
@@ -1593,7 +1653,11 @@ function envStateKey(env) {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([name, codes]) => `${name}=${backgroundCodesKey(codes)}`)
     .join(';');
-  return `${env.shell}|${env.errexit ? 1 : 0}|${env.pipefail ? 1 : 0}|${backgroundCodesKey(env.lastBackground)}|${vars}|${functionId}`;
+  const statusVars = [...env.statusVars.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, code]) => `${name}=${code}`)
+    .join(';');
+  return `${env.shell}|${env.errexit ? 1 : 0}|${env.pipefail ? 1 : 0}|${backgroundCodesKey(env.lastBackground)}|${vars}|${statusVars}|${functionId}`;
 }
 
 function outcome(code, env, flags = {}) {
@@ -1671,7 +1735,7 @@ function evalNode(node, env, ctx, chosen) {
 }
 
 function evalList(node, env, ctx, chosen) {
-  let states = [{ code: PASS, fatal: false, exempt: false, env }];
+  let states = [{ code: ctx.lastCode ?? PASS, fatal: false, exempt: false, env }];
   const ended = [];
 
   for (const item of node.items) {
@@ -1727,7 +1791,7 @@ function evalAndOr(node, env, ctx, chosen) {
       const outcomes = evalNode(
         pipeline,
         state.env,
-        { ...ctx, ignoreErrexit: ctx.ignoreErrexit || !isFinal },
+        { ...ctx, ignoreErrexit: ctx.ignoreErrexit || !isFinal, lastCode: state.code },
         chosen,
       );
       for (const item of outcomes) {
@@ -1881,28 +1945,42 @@ function evalSimple(node, env, ctx, chosen) {
 
   if (literalName === 'export' || literalName === 'readonly') {
     const backgroundVars = new Map(env.backgroundVars);
+    const statusVars = new Map(env.statusVars);
     for (const word of node.words.slice(1)) {
       const parts = assignmentTokenParts(word.raw);
       if (!parts) continue;
       if (valueIsLastBackground(parts.value)) {
         backgroundVars.set(parts.name, env.lastBackground ?? [PASS]);
+        statusVars.delete(parts.name);
+      } else if (valueIsStatus(parts.value)) {
+        backgroundVars.delete(parts.name);
+        statusVars.set(parts.name, ctx.lastCode === FAIL ? FAIL : PASS);
+      } else if (/^\d+$/.test(parts.value)) {
+        backgroundVars.delete(parts.name);
+        statusVars.set(parts.name, Number(parts.value) === 0 ? PASS : FAIL);
       } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
         backgroundVars.set(parts.name, null);
+        statusVars.delete(parts.name);
       } else {
         backgroundVars.delete(parts.name);
+        statusVars.delete(parts.name);
       }
     }
-    return [outcome(PASS, envWith(env, { backgroundVars }))];
+    return [outcome(PASS, envWith(env, { backgroundVars, statusVars }))];
   }
 
   if (literalName === 'unset') {
     const backgroundVars = new Map(env.backgroundVars);
+    const statusVars = new Map(env.statusVars);
     for (const word of node.words.slice(1)) {
       const value = word.staticValue;
       if (value === null || value.startsWith('-')) continue;
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) backgroundVars.set(value, null);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+        backgroundVars.set(value, null);
+        statusVars.set(value, null);
+      }
     }
-    return [outcome(PASS, envWith(env, { backgroundVars }))];
+    return [outcome(PASS, envWith(env, { backgroundVars, statusVars }))];
   }
 
   if (name && env.functions.has(name)) {
@@ -1970,14 +2048,24 @@ function evalAssignment(node, env, ctx, chosen) {
     const parts = assignmentTokenParts(token.raw);
     if (!parts) continue;
     const backgroundVars = new Map(nextEnv.backgroundVars);
+    const statusVars = new Map(nextEnv.statusVars);
     if (valueIsLastBackground(parts.value)) {
       backgroundVars.set(parts.name, nextEnv.lastBackground ?? [PASS]);
+      statusVars.delete(parts.name);
+    } else if (valueIsStatus(parts.value)) {
+      backgroundVars.delete(parts.name);
+      statusVars.set(parts.name, ctx.lastCode === FAIL ? FAIL : PASS);
+    } else if (/^\d+$/.test(parts.value)) {
+      backgroundVars.delete(parts.name);
+      statusVars.set(parts.name, Number(parts.value) === 0 ? PASS : FAIL);
     } else if (parts.value === '' || parts.value === '""' || parts.value === "''") {
       backgroundVars.set(parts.name, null);
+      statusVars.delete(parts.name);
     } else {
       backgroundVars.delete(parts.name);
+      statusVars.delete(parts.name);
     }
-    nextEnv = envWith(nextEnv, { backgroundVars });
+    nextEnv = envWith(nextEnv, { backgroundVars, statusVars });
   }
   let lastSubSource = null;
   for (const token of node.wordTokens) {
@@ -1999,14 +2087,26 @@ function evalAssignment(node, env, ctx, chosen) {
 }
 
 function evalExit(node, env, ctx) {
-  const arg = node.words[1]?.staticValue;
+  const word = node.words[1];
   let code;
-  if (arg === undefined) {
+  if (!word) {
     code = ctx.lastCode === FAIL ? FAIL : PASS;
-  } else if (/^\d+$/.test(arg)) {
-    code = Number(arg) === 0 ? PASS : FAIL;
+  } else if (wordIsStatus(word)) {
+    code = ctx.lastCode === FAIL ? FAIL : PASS;
+  } else if (word.staticValue !== null && /^\d+$/.test(word.staticValue)) {
+    code = Number(word.staticValue) === 0 ? PASS : FAIL;
   } else {
-    code = FAIL;
+    const varName = variableNameFromToken(word);
+    if (varName && env.statusVars.has(varName)) {
+      const saved = env.statusVars.get(varName);
+      if (saved === null) code = ctx.lastCode === FAIL ? FAIL : PASS;
+      else code = saved === FAIL ? FAIL : PASS;
+    } else {
+      return [
+        outcome(PASS, env, { fatal: true }),
+        outcome(FAIL, env, { fatal: true }),
+      ];
+    }
   }
   return [outcome(code, env, { fatal: true })];
 }
@@ -2093,23 +2193,23 @@ function evalIf(node, env, ctx, chosen) {
           );
           results.push(...bodyOutcomes);
         } else {
-          nextPending.push({ env: cond.env, matched: false });
+          nextPending.push({ env: cond.env, lastCode: cond.code, matched: false });
         }
       }
     }
     pending = dedupeOutcomes(nextPending.map((state) => ({
-      code: PASS,
+      code: state.lastCode,
       fatal: false,
       exempt: false,
       env: state.env,
-    }))).map((o) => ({ env: o.env, matched: false }));
+    }))).map((o) => ({ env: o.env, lastCode: o.code, matched: false }));
     if (!pending.length) break;
   }
 
   if (pending.length) {
     if (node.elseBody) {
       for (const state of pending) {
-        const bodyOutcomes = evalNode(node.elseBody, state.env, { ...ctx, lastCode: PASS }, chosen);
+        const bodyOutcomes = evalNode(node.elseBody, state.env, { ...ctx, lastCode: state.lastCode ?? FAIL }, chosen);
         results.push(...bodyOutcomes);
       }
     } else {
@@ -3515,23 +3615,36 @@ function findIfCondition(ast, chosen, found = false) {
 
 export function commands(step) {
   const unwrapped = unwrapStep(step);
+  if (unwrapped.scripts) {
+    const result = [];
+    for (const script of unwrapped.scripts) {
+      const parsed = parseShellWithAst(script.source, true);
+      for (const command of parsed.collected) {
+        if (!result.includes(command)) result.push(command);
+      }
+    }
+    return result;
+  }
   const parsed = parseShellWithAst(unwrapped.source, true);
   return parsed.collected;
 }
 
 export function parseProblem(step) {
   const unwrapped = unwrapStep(step);
+  if (unwrapped.scripts) {
+    for (const script of unwrapped.scripts) {
+      const parsed = parseShellWithAst(script.source, true);
+      if (parsed.error) return parsed.error.message;
+    }
+    return null;
+  }
   const parsed = parseShellWithAst(unwrapped.source, true);
   return parsed.error ? parsed.error.message : null;
 }
 
-export function judge(step, place, command) {
-  if (!Object.prototype.hasOwnProperty.call(BASE_OPTIONS, place)) {
-    throw new Error(`Unknown place: ${place}`);
-  }
-  const unwrapped = unwrapStep(step);
+function judgeSource(source, place, command) {
   const shell = place === 'package' ? 'dash' : 'bash';
-  const parsed = parseShellWithAst(unwrapped.source, true, shell);
+  const parsed = parseShellWithAst(source, true, shell);
 
   if (parsed.error) {
     const tooDeep = parsed.error.message.includes('nesting is too deep');
@@ -3556,7 +3669,7 @@ export function judge(step, place, command) {
     chosenFails: true,
     missing,
   }, command);
-  const expression = firstWorkflowExpression(unwrapped.source);
+  const expression = firstWorkflowExpression(source);
   if (expression && missing.touched) {
     return {
       verdict: 'unknown',
@@ -3575,7 +3688,49 @@ export function judge(step, place, command) {
     ast: parsed.ast,
     chosen: command,
     place,
-    source: unwrapped.source,
+    source,
     options,
   });
+}
+
+export function judge(step, place, command) {
+  if (!Object.prototype.hasOwnProperty.call(BASE_OPTIONS, place)) {
+    throw new Error(`Unknown place: ${place}`);
+  }
+  const unwrapped = unwrapStep(step);
+  if (unwrapped.scripts) {
+    if (typeof command !== 'string') {
+      throw new Error(`Command is not in the step: ${String(command)}`);
+    }
+    const shell = place === 'package' ? 'dash' : 'bash';
+    const parsedScripts = unwrapped.scripts.map((script) => ({
+      script,
+      parsed: parseShellWithAst(script.source, true, shell),
+    }));
+    for (const { parsed } of parsedScripts) {
+      if (parsed.error) {
+        const tooDeep = parsed.error.message.includes('nesting is too deep');
+        return {
+          verdict: 'unknown',
+          reason: tooDeep
+            ? 'The step is nested too deeply to check.'
+            : `The shell can't parse the step: ${parsed.error.message}.`,
+        };
+      }
+    }
+    const matches = parsedScripts
+      .filter(({ parsed }) => parsed.collected.includes(command))
+      .map(({ script }) => script);
+    if (!matches.length) {
+      throw new Error(`Command is not in the step: ${String(command)}`);
+    }
+    if (matches.length > 1) {
+      return {
+        verdict: 'unknown',
+        reason: `More than one package.json script runs \`${command}\`. Paste the command alone.`,
+      };
+    }
+    return judgeSource(matches[0].source, place, command);
+  }
+  return judgeSource(unwrapped.source, place, command);
 }

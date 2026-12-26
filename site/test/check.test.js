@@ -630,3 +630,88 @@ test('disown is a missing builtin in dash', () => {
   assert.equal(verdict('npm test & disown', 'package', 'npm test'), 'can');
   assert.equal(verdict('npm test & wait $!; disown', 'package', 'npm test'), 'can');
 });
+
+test('a newline after |, || or && continues the same command', () => {
+  assert.equal(parseProblem('npm test |\ntee out.txt'), null);
+  assert.deepEqual(commands('npm test |\ntee out.txt'), ['npm test', 'tee out.txt']);
+  assert.equal(verdict('npm test |\ntee out.txt', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test |\ntee out.txt', 'github-bash', 'npm test'), 'can');
+
+  assert.equal(parseProblem('npm ci &&\nnpm test'), null);
+  assert.deepEqual(commands('npm ci &&\nnpm test'), ['npm ci', 'npm test']);
+  for (const place of PLACES) {
+    assert.equal(verdict('npm ci &&\nnpm test', place, 'npm test'), 'can', place);
+  }
+  assert.equal(parseProblem('npm test ||\ntrue'), null);
+  assert.equal(verdict('npm test ||\ntrue', 'github', 'npm test'), 'cannot');
+  assert.match(parseProblem('npm test |\n'), /has no command after it/);
+});
+
+test('exit $? follows the status the step actually ends with', () => {
+  assert.equal(verdict('npm test | tee out.txt\nexit $?', 'github', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test | tee out.txt\nexit $?', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test | tee out.txt\nexit $?', 'github-bash', 'npm test'), 'can');
+  for (const place of PLACES) {
+    assert.equal(verdict('npm test || true\nexit $?', place, 'npm test'), 'cannot', place);
+    assert.equal(
+      verdict('set +e\nnpm test\nnpm run lint\nstatus=$?\nexit $status', place, 'npm test'),
+      'cannot',
+      place,
+    );
+    assert.equal(
+      verdict('set +e\nnpm test\nstatus=$?\nexit $status', place, 'npm test'),
+      'can',
+      place,
+    );
+  }
+});
+
+test('a copied workflow step and two package.json script lines are read as what runs', () => {
+  const named = '- name: Test\n  run: npm test | tee out.txt';
+  assert.deepEqual(commands(named), ['npm test', 'tee out.txt']);
+  assert.equal(verdict(named, 'github', 'npm test'), 'cannot');
+
+  const block = '- name: Test\n  run: |\n    npm test\n    echo done';
+  assert.deepEqual(commands(block), ['npm test', 'echo done']);
+  assert.equal(verdict(block, 'github', 'npm test'), 'can');
+  assert.equal(verdict(block, 'package', 'npm test'), 'cannot');
+
+  const scripts = '"test": "npm test",\n"lint": "npm run lint"';
+  assert.deepEqual(commands(scripts), ['npm test', 'npm run lint']);
+  assert.equal(verdict(scripts, 'github', 'npm test'), 'can');
+  assert.equal(verdict(scripts, 'github', 'npm run lint'), 'can');
+  assert.doesNotMatch(reason(scripts, 'github', 'npm test'), /lint/);
+});
+
+test('status saved from $? follows || and if rows', () => {
+  for (const place of PLACES) {
+    assert.equal(verdict('set +e\nnpm test || status=$?\nexit $status', place, 'npm test'), 'can', place);
+    assert.equal(
+      verdict('set +e\nif npm test; then echo ok; else status=$?; fi\nexit $status', place, 'npm test'),
+      'can',
+      place,
+    );
+  }
+});
+
+test('run: inside a shell step is not a workflow wrapper', () => {
+  const heredoc = "cat <<'EOF' > notes\nrun: info\nEOF\nnpm test";
+  assert.deepEqual(commands(heredoc), ['cat', 'npm test']);
+  assert.equal(verdict(heredoc, 'github', 'npm test'), 'can');
+  const shell = 'npm test\nrun: echo hi';
+  assert.deepEqual(commands(shell), ['npm test', 'run: echo hi']);
+  assert.equal(verdict(shell, 'github', 'npm test'), 'can');
+});
+
+test('multiple package.json scripts with a broken one report the parse error', () => {
+  const bad = '"test": "npm test",\n"bad": "if then"';
+  assert.match(parseProblem(bad), /`if` has no `fi`/);
+  const answer = judge(bad, 'github', 'npm test');
+  assert.equal(answer.verdict, 'unknown');
+  assert.match(answer.reason, /`if` has no `fi`/);
+});
+
+test('exit $var reads numeric and unset status assignments', () => {
+  assert.equal(verdict('npm test\nstatus=0\nexit $status', 'package', 'npm test'), 'cannot');
+  assert.equal(verdict('npm test\nunset status\nexit $status', 'package', 'npm test'), 'cannot');
+});
