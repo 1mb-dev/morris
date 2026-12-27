@@ -65,11 +65,12 @@ test('page files and copy follow the drawing', () => {
   assert.match(html, /<input type="radio" name="place" value="github-bash">/);
   assert.match(html, /<input type="radio" name="place" value="package">/);
   assert.match(html, /<label for="check">The check<\/label>/);
-  assert.match(html, /<div class="verdict" id="verdict" role="status" aria-live="polite" aria-atomic="true"><b class="w">Can't go red\.<\/b><p>The pipe passes on <code>tee log\.txt<\/code>'s result, not the tests'\. With <code>shell: bash<\/code> it can; or put <code>set -o pipefail<\/code> before it\.<\/p><\/div>/);
+  assert.match(html, /<div class="verdict" id="verdict" role="status" aria-live="polite" aria-atomic="true"><b class="w">Can't go red\.<\/b><p>The pipe passes on <code>tee log\.txt<\/code>'s result, not the tests'\. With <code>shell: bash<\/code> it can; or put <code class="nb">set -o pipefail<\/code> before it\.<\/p><\/div>/);
   assert.match(html, /<option>npm test<\/option><option>tee log\.txt<\/option>/);
   assert.match(html, /The checker needs JavaScript\. This is its answer for the example\./);
   assert.match(html, /Nothing you paste leaves this page\./);
   assert.doesNotMatch(html, /tests\.html/);
+  assert.doesNotMatch(html, /<code>set -o pipefail<\/code>/);
   assert.doesNotMatch(read('app.js'), /\bI\b/);
   assert.doesNotMatch(read('check.js'), /\bI\b/);
 
@@ -220,6 +221,8 @@ test('the page renders every screen state and updates live', async () => {
   assert.deepEqual(paragraphs().map((p) => p.textContent), [
     "The pipe passes on tee log.txt's result, not the tests'. With shell: bash it can; or put set -o pipefail before it.",
   ]);
+  const phrase = paragraphs()[0].children.find((child) => child.textContent === 'set -o pipefail');
+  assert.equal(phrase.className, 'nb');
   assert.equal(checkSelect.disabled, false);
   assert.equal(checkSelect.value, 'npm test');
   assert.deepEqual(

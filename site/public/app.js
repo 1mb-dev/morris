@@ -107,6 +107,7 @@ function setTextWithCode(element, text) {
       if (index % 2 === 1) {
         const code = document.createElement('code');
         code.textContent = part;
+        if (part === 'set -o pipefail') code.className = 'nb';
         element.append(code);
       } else {
         element.append(document.createTextNode(part));
