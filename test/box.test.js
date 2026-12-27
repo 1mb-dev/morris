@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symli
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { boxed, boxEnv, findPi, findProject, profile, stateDirs, trackedFiles } from "../lib/box.js";
+import { boxed, boxEnv, findPi, findProject, profile, stateDirs, trackedFiles, xcodeApps } from "../lib/box.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -36,6 +36,21 @@ test("git commits inside the box, and cannot plant code that runs outside it", (
 	assert.notEqual(inBox("git", "config", "core.fsmonitor", "x").status, 0);
 	assert.notEqual(inBox("/bin/mv", ".git", "moved").status, 0);
 	assert.equal(existsSync(join(project, ".git/hooks/pre-commit")), false);
+});
+
+test("the Xcode in use is open under any name, and a link to another folder opens nothing", () => {
+	const dir = join(root, "xcode");
+	const app = join(dir, "Xcode_9.app");
+	mkdirSync(join(app, "Contents/Developer"), { recursive: true });
+	const link = (name, to) => (symlinkSync(to, join(dir, name)), join(dir, name));
+	const named = link("named", join(app, "Contents/Developer"));
+	link("Xcode.app", app);
+	assert.deepEqual(xcodeApps([named, join(dir, "Xcode.app/Contents/Developer")]), [app]);
+	assert.deepEqual(xcodeApps([link("home", homedir()), link("root", "/"), link("bare", app), link("gone", join(dir, "none")), join(dir, "missing")]), []);
+	const used = "/private/var/db/xcode_select_link";
+	for (const path of [...xcodeApps(), ...(existsSync(used) ? [used] : [])]) assert.equal(inBox("/bin/ls", path).status, 0, path);
+	if (existsSync(used)) assert.equal(inBox("/usr/bin/readlink", used).status, 0);
+	assert.notEqual(inBox("/bin/ls", "/private/var/db").status, 0);
 });
 
 test("AppleScript cannot reach apps outside the box", () => {

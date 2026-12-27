@@ -68,7 +68,7 @@ The check itself is the `morris.check` command or, without one, the `test` scrip
 
 ## The box
 
-The box is macOS's own `sandbox-exec`. The project is the git repository you start in or, outside git, the folder itself. The agent can change files there, apart from the closed parts of `.git` below. It can also change files in its own home, temp and session folders, and a log and lock files in morris's Pi folder. It can read all of those. It can also read the system and Homebrew folders, Pi, the playbook, and morris's own agent files and Pi folder, sign-in included. Your other files are closed to it, SSH keys and the rest of your home folder included.
+The box is macOS's own `sandbox-exec`. The project is the git repository you start in or, outside git, the folder itself. The agent can change files there, apart from the closed parts of `.git` below. It can also change files in its own home, temp and session folders, and a log and lock files in morris's Pi folder. It can read all of those. It can also read the system and Homebrew folders, the Xcode in use, Pi, the playbook, and morris's own agent files and Pi folder, sign-in included. Your other files are closed to it, SSH keys and the rest of your home folder included.
 
 Your project's check runs in the box too, and has 5 minutes. It does not see:
 
