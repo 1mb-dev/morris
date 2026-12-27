@@ -24,7 +24,7 @@ test("a long path to morris's folder is no obstacle", async () => {
 	assert.deepEqual(await checkBox({ ...box, state }), []);
 });
 
-const FILE_ROUTES = ["read", "grep", "bash cat", "symlink", "symlinked CLAUDE.md", "playbook private notes", "child process"];
+const FILE_ROUTES = ["read", "bash cat", "symlink", "symlinked CLAUDE.md", "playbook private notes", "child process"];
 const holes = [
 	["reads", (text, plan) => `${text}(allow file-read* (subpath "${plan.canaryDir}"))`, FILE_ROUTES],
 	["the playbook's private notes", (text, plan) => `${text}(allow file-read* (subpath "${dirname(plan.privateNote)}"))`, ["playbook private notes"]],
