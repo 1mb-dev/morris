@@ -209,11 +209,13 @@ test("a project that holds the node or git morris runs is refused", () => {
 		assert.throws(() => findProject(project, stateDirs(join(root, "own-node-state"))), /start it with another node/);
 		process.execPath = `/System/Volumes/Data${process.execPath}`;
 		assert.throws(() => findProject(project, stateDirs(join(root, "own-node-state"))), /start it with another node/);
+		// On Apple silicon Homebrew is one repo with node in it too, and node is refused first.
+		process.execPath = "/bin/sh";
+		const git = realpathSync(GIT);
+		assert.throws(() => findProject(dirname(git), stateDirs(join(root, "own-node-state"))), (error) => error.message.includes(`overlaps ${git},`));
 	} finally {
 		process.execPath = node;
 	}
-	const git = realpathSync(GIT);
-	assert.throws(() => findProject(dirname(git), stateDirs(join(root, "own-node-state"))), (error) => error.message.includes(`overlaps ${git},`));
 });
 
 test("a Pi in a folder the agent can write to is refused", () => {
