@@ -16,7 +16,7 @@
     "npm-shrinkwrap.json"
   ],
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test site/test/*.test.js && node --test test/*.test.js"
   },
   "engines": {
     "node": ">=22.19.0"
