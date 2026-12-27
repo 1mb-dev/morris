@@ -12,7 +12,8 @@ import { writeSetup } from "../../lib/setup.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
-export const skip = existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed";
+// In CI nothing skips: a run without the playbook would pass.
+export const skip = process.env.CI || existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed";
 export const last = (request) => JSON.stringify(request.messages.at(-1));
 
 // Plays the replies in order, then says "done". A reply is text or { text }, { cut: text } for text cut at the token limit, { error: true } for a refused request, a bash command, another tool, or a function that makes one of these from the request.

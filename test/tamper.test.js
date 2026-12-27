@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { boxed, boxEnv, findPi, findProject, GIT, profile, stateDirs } from "../lib/box.js";
 import { checkPlaybook } from "../lib/playbook.js";
 import { EXTENSION, writeSetup } from "../lib/setup.js";
+import { skip } from "./helpers/session.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -233,7 +234,7 @@ test("a repo that morris's git cannot read is refused, not taken for a plain fol
 	for (const dir of [project, join(project, "sub")]) assert.throws(() => findProject(dir, stateDirs(join(root, "newer-state"))), /cannot read .*newer: .*nosuch/s);
 });
 
-test("a git, filter or monitor on the owner's PATH is not what morris runs", { skip: existsSync(join(homedir(), ".agents/skills/pb-start")) ? false : "the playbook is not installed" }, () => {
+test("a git, filter or monitor on the owner's PATH is not what morris runs", { skip }, () => {
 	const project = join(root, "planted-git");
 	// Outside the project: with a project folder on PATH morris does not start at all.
 	const bin = join(root, "planted-git-bin");
