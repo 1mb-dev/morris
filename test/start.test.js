@@ -191,11 +191,14 @@ describe("a start", { concurrency: 3, skip }, () => {
 		const { stub, state } = await scripted(at, []);
 		const child = spawn(process.execPath, [MORRIS, "--no-mcp", "--mode", "rpc"], { cwd: at.project, env: { ...process.env, MORRIS_DIR: state.root }, timeout: 120_000 });
 		const said = new Promise((resolve) => child.stdout.on("data", (data) => String(data).includes('"get_state"') && resolve(true)));
-		setTimeout(() => child.stdin.write('{"type":"get_state","id":"late"}\n'), 14_000);
-		assert.equal(await said, true);
+		const closed = new Promise((resolve) => child.on("close", () => resolve(false)));
+		const late = setTimeout(() => child.stdin.write('{"type":"get_state","id":"late"}\n'), 14_000);
+		const answered = await Promise.race([said, closed]);
+		clearTimeout(late);
 		child.stdin.end();
-		await new Promise((resolve) => child.on("close", resolve));
+		await closed;
 		stub.close();
+		assert.equal(answered, true);
 	});
 
 	test("without a key a job stops with the command to sign in", () => {
