@@ -3,3 +3,4 @@ todos/
 .DS_Store
 .env
 .env.*
+.wrangler/
