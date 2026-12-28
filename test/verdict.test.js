@@ -37,6 +37,7 @@ const rewrite = (text) => ({ tool: "write", input: { path: "package.json", conte
 // `talk` is left out where it is the same as `print`. `exit` is for --print.
 const cases = {
 	"a pass": { check: "true", replies: [WORK], print: [PASSED("true")] },
+	"a failure behind a pipe in the check": { check: "(exit 3) | tee /dev/null", replies: [WORK], print: [TWICE("(exit 3) | tee /dev/null", 3)], exit: 1 },
 	"a second failure": { check: "exit 3", replies: [WORK], print: [TWICE("exit 3", 3)], exit: 1 },
 	"a failure fixed in the extra turn": { check: "test -f ok", replies: [WORK, "done", { bash: "touch ok" }], print: [PASSED("test -f ok")] },
 	"a failure undone in the extra turn": { check: "exit 3", replies: [WORK, "done", { bash: "rm a.txt" }], print: [SAME], talk: [] },

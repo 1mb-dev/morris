@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import { pipefail } from "./pipes.js";
 
 const KEEP = 1_000; // characters of each stream, so a noisy one cannot push out the other
 
-export const runCheck = (command, options) => runGroup("bash", ["-c", command], options);
+export const runCheck = (command, options) => runGroup("bash", ["-c", pipefail(command) + command], options);
 
 // Runs a program in a session of its own: stopping it stops everything it started, and it has
 // no terminal to write over. Resolves with `ended`: "passed", "failed", "timeout" or "stopped".

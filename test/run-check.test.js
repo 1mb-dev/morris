@@ -35,6 +35,15 @@ test("a check has no terminal to write over, and a passing one says so", async (
 	assert.equal((await run("true").done).ended, "passed");
 });
 
+test("a pipe does not hide the tests' failure from the check", async () => {
+	for (const reader of ["tee /dev/null", "tail -3", "cat"]) {
+		assert.equal((await run(`(exit 3) | ${reader}`).done).code, 3, reader);
+		assert.equal((await run(`true | ${reader}`).done).ended, "passed", reader);
+	}
+	// head stops reading early, and the command before it dies of that, which is no failure.
+	assert.equal((await run("yes | head -1").done).ended, "passed");
+});
+
 test("a program with a grace period can clean up, and is killed if it does not end", async () => {
 	const options = { cwd: tmpdir(), timeoutMs: 10_000, graceMs: 300 };
 	const polite = runGroup("bash", ["-c", "trap 'echo cleaned; exit' TERM; while :; do sleep 0.05; done"], options);
