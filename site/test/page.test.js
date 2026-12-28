@@ -111,7 +111,9 @@ test('public files load only their own assets and set the policy', () => {
       }
       continue;
     }
-    assert.doesNotMatch(source, external, name);
+    // Cloudflare adds its analytics script to the pages it serves; no other site is allowed.
+    const own = name === '_headers' ? source.replace('https://static.cloudflareinsights.com;', ';') : source;
+    assert.doesNotMatch(own, external, name);
   }
 
   for (const name of ['index.html', '404.html']) {
@@ -149,11 +151,11 @@ test('public files load only their own assets and set the policy', () => {
   assert.ok(csp);
   for (const directive of [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' 'nonce-cloudflare' https://static.cloudflareinsights.com;",
     "style-src 'self'",
     "img-src 'self'",
     "font-src 'self'",
-    "connect-src 'none'",
+    "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -162,6 +164,8 @@ test('public files load only their own assets and set the policy', () => {
     assert.ok(csp.includes(directive), directive);
   }
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*/);
+  assert.match(headers, /^  Referrer-Policy: same-origin$/m);
+  assert.doesNotMatch(headers, /no-transform/);
 });
 
 test('the page renders every screen state and updates live', async () => {
