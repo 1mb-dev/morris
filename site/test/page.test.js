@@ -143,15 +143,16 @@ test('public files load only their own assets and set the policy', () => {
 
   const app = read('app.js');
   assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML/);
-  assert.doesNotMatch(app, /localStorage|sessionStorage|indexedDB|fetch\(|XMLHttpRequest/);
+  for (const name of ['app.js', 'check.js']) {
+    assert.doesNotMatch(read(name), /localStorage|sessionStorage|indexedDB|fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource/, name);
+  }
   assert.doesNotMatch(app, /history\.|location\.|pushState|replaceState/);
 
   const headers = read('_headers');
-  const csp = headers.split('\n').find((line) => line.includes('Content-Security-Policy:'));
-  assert.ok(csp);
-  for (const directive of [
+  const csp = headers.split('\n').filter((line) => line.includes('Content-Security-Policy:'));
+  assert.deepEqual(csp, ['  Content-Security-Policy: ' + [
     "default-src 'self'",
-    "script-src 'self' 'nonce-cloudflare' https://static.cloudflareinsights.com;",
+    "script-src 'self' 'nonce-cloudflare' https://static.cloudflareinsights.com",
     "style-src 'self'",
     "img-src 'self'",
     "font-src 'self'",
@@ -160,10 +161,7 @@ test('public files load only their own assets and set the policy', () => {
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
-  ]) {
-    assert.ok(csp.includes(directive), directive);
-  }
-  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*/);
+  ].join('; ')]);
   assert.match(headers, /^  Referrer-Policy: same-origin$/m);
   assert.doesNotMatch(headers, /no-transform/);
 });
