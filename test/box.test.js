@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symli
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { boxed, boxEnv, findPi, findProject, profile, stateDirs, trackedFiles, xcodeApps } from "../lib/box.js";
+import { boxed, boxEnv, findPi, findProject, profile, stateDirs, trackedFiles, xcodeApps, xcodeBin } from "../lib/box.js";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pt-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -51,6 +51,33 @@ test("the Xcode in use is open under any name, and a link to another folder open
 	for (const path of [...xcodeApps(), ...(existsSync(used) ? [used] : [])]) assert.equal(inBox("/bin/ls", path).status, 0, path);
 	if (existsSync(used)) assert.equal(inBox("/usr/bin/readlink", used).status, 0);
 	assert.notEqual(inBox("/bin/ls", "/private/var/db").status, 0);
+});
+
+test("the git and make of the Xcode in use come before the slow ones in /usr/bin, and only from an app", () => {
+	const dir = join(root, "xcode-bin");
+	const bin = (app) => (mkdirSync(join(dir, app, "Contents/Developer/usr/bin"), { recursive: true }), join(dir, app, "Contents/Developer/usr/bin"));
+	const [one, two] = [bin("One.app"), bin("Two.app")];
+	mkdirSync(join(dir, "CommandLineTools/usr/bin"), { recursive: true });
+	mkdirSync(join(dir, "Empty.app/Contents/Developer"), { recursive: true });
+	const missing = join(dir, "missing");
+	assert.equal(xcodeBin([missing, dirname(dirname(two)), dirname(dirname(one))]), two);
+	assert.equal(xcodeBin([join(dir, "CommandLineTools"), dirname(dirname(one))]), undefined, "the owner chose the Command Line Tools");
+	assert.equal(xcodeBin([join(dir, "Empty.app/Contents/Developer")]), undefined);
+	assert.equal(xcodeBin([missing]), undefined);
+
+	const used = xcodeBin();
+	if (!used) return;
+	const before = process.env.PATH;
+	process.env.PATH = "/usr/libexec:/usr/bin:/bin";
+	try {
+		const path = boxEnv(box).PATH.split(":");
+		assert.equal(path.indexOf(used), path.indexOf("/usr/bin") - 2);
+		assert.ok(path.indexOf("/usr/libexec") < path.indexOf(used), "what the owner has earlier still wins");
+		assert.equal(inBox("/bin/bash", "-c", "command -v make && make --version >/dev/null").stdout.trim(), join(used, "make"));
+		assert.ok(!boxEnv({ ...box, project: xcodeApps()[0] }).PATH.includes(used), "the agent can write there");
+	} finally {
+		process.env.PATH = before;
+	}
 });
 
 test("AppleScript cannot reach apps outside the box", () => {
