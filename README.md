@@ -36,7 +36,7 @@ Sign in with `morris auth`, not `/login`. The agent can read the sign-in but not
 
 ## Use
 
-A first job. Commit or stash what you have, so that every change you find afterwards is the agent's. Run your check yourself first: if it fails already, the agent is told to fix that too. Run `morris` in the project and type the job: "`parse('')` throws, it should return an empty list; add a test". Read the verdict, then the diff, then `git log`, in case the agent committed. Leave with Ctrl+D on an empty line, or `/quit`.
+A first job. Commit or stash what you have, so that every change you find afterwards is the agent's. Run your check yourself first: if it fails already, the agent is told to fix that too. A check that needs Docker, or a tool in your home folder such as pyenv, fails in [the box](#the-box) even if it passes for you. Run `morris` in the project and type the job: "`parse('')` throws, it should return an empty list; add a test". Read the verdict, then the diff, then `git log`, in case the agent committed. Leave with Ctrl+D on an empty line, or `/quit`.
 
 ```sh
 morris                 # test the box and the playbook, then talk
@@ -66,7 +66,7 @@ With `--print`, the verdict for each message is the last line on stderr that sta
 | `not checked:` | Nothing backs the answer: no check, no change that git sees (normal for a question), a check that was stopped, files that may have changed after it passed, or a run that did not finish | 0 or 1 |
 | none | The job did not start or broke off, and nothing was checked. Look on stderr for the reason | any |
 
-The check itself is the `morris.check` command or, without one, the `test` script or the Makefile target. `checked:` does not see changes to anything the check calls, or to the tests. The agent can edit both, so look for such changes in the diff. A pipe inside your `test` script or Makefile can still hide a failure, so leave the pipe out. In a talk, `not checked:` is shown only when the check was stopped or files changed after it passed.
+The check itself is the `morris.check` command or, without one, the `test` script or the Makefile target. `checked:` does not see changes to anything the check calls, or to the tests. The agent can edit both, so look for such changes in the diff. Two things can hide a failure from morris. One is a pipe inside your `test` script or Makefile: leave it out. The other is a file or folder with the same name as a make target your check calls: declare the target `.PHONY`. In a talk, `not checked:` is shown only when the check was stopped or files changed after it passed.
 
 ## The box
 
@@ -87,7 +87,7 @@ morris also refuses to start where the agent could plant something that you woul
 What the box does not stop:
 
 - What Pi reads goes to the model's provider, and search queries go to Exa. The project's own secrets are inside the box, and so is Pi's sign-in: give morris a key of its own that you can revoke.
-- The network is open, local ports included, so a command can send what it has read.
+- The network is open, local ports included, so a command can send what it has read. It can also use a service on this Mac that asks for no password, such as a local Postgres, to run commands outside the box. Stop any such service first.
 - The agent writes to your terminal, so its output can set the window title or, in some terminals, the clipboard. It cannot type into it.
 - Files in the project are the agent's to change, so read the diff before you run them. That goes for scripts that your git hooks or shell startup files call or link to. Git hooks and settings are closed to it, except those of a bare repo kept inside the project, such as a test fixture.
 - A hard link already in the project that points at an outside file can be read and written.
