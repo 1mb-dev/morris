@@ -2,7 +2,7 @@
 
 morris skips a beat. The check doesn't.
 
-morris is a coding agent for small jobs, to use beside your main agent: the [Pi coding agent](https://github.com/earendil-works/pi) working by an [engineering playbook](https://github.com/vnykmshr/playbook), boxed to one project. When he has changed something, your project's own check, such as `npm test`, runs before he finishes. A failure goes back to him once. If it still fails, you are told it is not done. If no check is found, morris says so at the start.
+morris is a coding agent for small jobs, to use beside your main agent: the [Pi coding agent](https://github.com/earendil-works/pi) working by an [engineering playbook](https://github.com/vnykmshr/playbook), boxed to one project. When the agent has changed something, your project's own check, such as `npm test`, runs before the agent finishes. A failure goes back to the agent once. If it still fails, you are told it is not done. If no check is found, morris says so at the start.
 
 Every start begins with an escape that has to fail: morris tries to reach files outside the project, and if one attempt gets out, the agent does not start. Below, morris is the program, and the agent is the model at work in it.
 
@@ -10,11 +10,13 @@ Good for a bug you can reproduce, a missing test, a small flag or script, a ques
 
 ## Install
 
+Needs git and Node 22.19 or later. For a project checked with `npm test`, use Node from Homebrew: the box can't read the npm that nvm keeps in your home folder. You also need an API key from a model provider, which bills you. DeepSeek is the default.
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/1mb-dev/morris/main/install.sh -o morris-install.sh && sh morris-install.sh
 ```
 
-Needs git and Node 22.19 or later. The [script](install.sh) installs morris and, if you have none, the playbook. Run it again to update. An update replaces both folders whole, so keep no changes of your own in them.
+The [script](install.sh) installs morris and, if you have none, the playbook: a set of working rules, plus commands named `pb-*` for jobs such as planning, debugging and review. Run it again to update. An update replaces both folders whole, so keep no changes of your own in them.
 
 - morris goes in `~/.local/share/morris`, with a link in `~/.local/bin`. If that is not on your `PATH`, the script says so.
 - Pi 1.11.0 comes with morris. A Pi you already have keeps its own version and settings.
@@ -101,6 +103,8 @@ What the box does not stop:
 
 What does not work inside: `git init`, `git clone`, `git rebase`, `git remote add`, `git push -u`, and commits in a submodule. They write to closed parts of `.git`. Tests that create repos fail there, and so does writing a file named `HEAD`.
 
+A push with your own SSH key, or with a login from your keychain, fails too, even when you said yes to it: the box can't reach either. Push from your own shell.
+
 ## What it keeps
 
 morris keeps its own Pi folder, sign-in included, in `~/.morris` and leaves `~/.pi` alone. Sessions, caches and temp files are kept per project, closed to the others. The sign-in, the model list and the search log are shared. The agent can read the first two but not change them. Web search goes to Exa's keyless endpoint.
@@ -109,7 +113,7 @@ To remove morris, delete `~/.local/share/morris`, `~/.local/bin/morris` and `~/.
 
 ## What carries the playbook
 
-The playbook is a set of working rules, plus commands named `pb-*` for jobs such as planning, debugging and review. A few of the rules are enforced in code. The rest are instructions, which a model can miss.
+A few of the playbook's rules are enforced in code. The rest are instructions, which a model can miss.
 
 - Its rules are distilled in [`agent/AGENTS.md`](agent/AGENTS.md) and loaded in every session. That file also sets how morris talks; [`docs/voice.md`](docs/voice.md) is the long version, for anyone changing it. Your own `~/.morris/AGENTS.md` replaces the whole file.
 - Its commands are skills. The agent opens `pb-start` and `pb-review` on any job that changes more than a line or two, and others when the job calls for them. To start one yourself, type `/skill:pb-review` in a talk.
