@@ -70,7 +70,7 @@ An empty box, or a sound step with no check chosen yet: no verdict, and `judge` 
 - `package.json` at the root sets `"type": "module"`; tests live outside `public/`.
 - No packages when the page runs. Nothing from another site.
 - Nothing pasted is sent, stored or put in the address bar. Pasted text is only ever shown as text.
-- `_headers` sets a content security policy allowing only the page's own files.
+- `_headers` sets a content security policy allowing the page's own files and the scripts Cloudflare adds.
 - The judging code is separate from the page, in `public/check.js`, an ES module that exports:
   - `commands(step)`: every command in the step, as an array of strings, in order, nested ones too, each with its arguments and without redirections. An assignment is not a command. A string given to `bash -c` or `sh -c` is shell too: list the commands in it. A command written twice is listed once, and judged as failing every time it runs. `commands("")` is `[]`.
   - `judge(step, place, command)`: `{ verdict, reason }`. `place` is `"github"`, `"github-bash"` or `"package"`. `verdict` is `"can"`, `"cannot"` or `"unknown"`. `command` is one of the strings from `commands(step)`; any other throws an Error. If the shell cannot parse the step, `judge` returns `"unknown"` whatever the command, the reason names the broken part, and `commands` returns what it could read before the break. The page shows this even when no check is chosen.
