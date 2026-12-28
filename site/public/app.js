@@ -93,7 +93,7 @@ function isPackageScriptCheck(command) {
 function restsLine(command) {
   const base = `This rests on what \`${command}\` does. To be sure, break a test on purpose and run the step.`;
   if (isPackageScriptCheck(command)) {
-    return `This rests on what \`${command}\` does. To be sure, break a test on purpose and run the step, and paste the package.json script too.`;
+    return `This rests on what \`${command}\` does, so paste that script from package.json here too. To be sure, break a test on purpose and run the step.`;
   }
   return base;
 }
