@@ -236,7 +236,7 @@ test('the page renders every screen state and updates live', async () => {
   assert.equal(big().textContent, 'Can go red.');
   assert.equal(paragraphs()[0].textContent, 'Here a pipe fails if any part does.');
   assert.equal(paragraphs().length, 2);
-  assert.match(paragraphs()[1].textContent, /This rests on what npm test does\. Paste that script from package\.json over the step, and pick "package\.json script"\./);
+  assert.match(paragraphs()[1].textContent, /This rests on what npm test does\. Pick "package\.json script" below, then paste that script over the step\./);
   assert.match(paragraphs()[1].textContent, /break a test on purpose and run the step\.$/);
 
   choosePlace('package');
@@ -254,6 +254,14 @@ test('the page renders every screen state and updates live', async () => {
   assert.equal(paragraphs()[0].textContent, 'If npm test fails, so does the step.');
   assert.equal(paragraphs().length, 2);
   assert.equal(checkSelect.value, 'npm test');
+
+  typeStep('bun run test');
+  assert.match(paragraphs()[1].textContent, /Pick "package\.json script"/);
+  typeStep('bun test');
+  assert.equal(
+    paragraphs()[1].textContent,
+    'This rests on what bun test does. To be sure, break a test on purpose and run the step.',
+  );
 
   typeStep('npm test | grep fail');
   assert.equal(big().textContent, "Can't tell.");

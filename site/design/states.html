@@ -185,7 +185,7 @@ body{font-size:1.125rem}.top p{font-size:1.125rem}
 </style>
 <style>.tool{margin-top:0;padding-bottom:3.5rem;padding-top:1.5rem;border-top:2px solid}.name{font:650 1rem/1.4 var(--sans)}</style></head><body><main>
 <section class="desk tool"><h2 class="name">Can go red</h2>
-<textarea aria-label="The step" readonly>npm test</textarea><div class="panel"><div class="verdict"><b class="w">Can go red.</b><p>If <code>npm test</code> fails, so does the step.</p><p>This rests on what <code>npm test</code> does. To be sure, break a test on purpose and run the step, and paste the package.json script too.</p></div>
+<textarea aria-label="The step" readonly>npm test</textarea><div class="panel"><div class="verdict"><b class="w">Can go red.</b><p>If <code>npm test</code> fails, so does the step.</p><p>This rests on what <code>npm test</code> does. Pick "package.json script" below, then paste that script over the step. To be sure, break a test on purpose and run the step.</p></div>
 <div class="set"><fieldset disabled><legend>Where it runs</legend><label><input type="radio" name="p0" checked><span>GitHub Actions, no <code>shell:</code> set</span></label><label><input type="radio" name="p0"><span>GitHub Actions, <code>shell: bash</code></span></label><label><input type="radio" name="p0"><span>package.json script</span></label></fieldset>
 <div><label for="c0">The check</label><select id="c0" disabled><option>npm test</option></select></div><p class="keep">Nothing you paste leaves this page.</p></div></div></section>
 <section class="desk tool"><h2 class="name">Can't tell: something else decides</h2>

@@ -51,7 +51,7 @@ A step can be several lines, as in a workflow's `run:` block. If the paste start
 The answer must match what really happens on Ubuntu: bash 5 for the two GitHub places, and `sh`, which is dash there, for package.json. If macOS differs, say so in the reason; the verdict stays Ubuntu's.
 
 ## What the page cannot see
-The page reads the step, not the programs it starts. That alone does not make the answer "Can't tell.". But every "Can go red." is followed by one line saying what it rests on, and how to be sure: break a test on purpose and run the step. If the check is a package.json script, suggest pasting that script too. That line is the page's, not part of the reason.
+The page reads the step, not the programs it starts. That alone does not make the answer "Can't tell.". But every "Can go red." is followed by one line saying what it rests on, and how to be sure: break a test on purpose and run the step. If the check is a package.json script, suggest picking that place, then pasting the script over the step. That line is the page's, not part of the reason.
 
 "Can't tell." is for a step whose own result cannot be worked out from what was pasted. Say what is missing. If part of the step's own text is missing from the paste, be firm only when nothing that could stand there would change the verdict. It is not a safe default: using it where the shell has one clear answer is a fault. A wrong firm answer is worse.
 

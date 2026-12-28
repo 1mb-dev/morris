@@ -87,13 +87,14 @@ function isPackageScriptCheck(command) {
   if (base === 'npm') {
     return ['run', 'run-script', 'test', 't', 'start', 'stop', 'restart'].includes(sub);
   }
+  if (base === 'bun' && sub === 'test') return false; // Bun's own runner, not the script
   return !['install', 'add', 'remove', 'ci', 'why', 'info', 'config', 'workspace'].includes(sub);
 }
 
 function restsLine(command) {
   const base = `This rests on what \`${command}\` does. To be sure, break a test on purpose and run the step.`;
   if (isPackageScriptCheck(command)) {
-    return `This rests on what \`${command}\` does. Paste that script from package.json over the step, and pick "package.json script". To be sure, break a test on purpose and run the step.`;
+    return `This rests on what \`${command}\` does. Pick "package.json script" below, then paste that script over the step. To be sure, break a test on purpose and run the step.`;
   }
   return base;
 }
