@@ -17,6 +17,7 @@ const CHANGED = (from, to) => `the project's check changed. It was: ${JSON.strin
 const FINDERS = "forge: pb-review and pb-preflight were never opened in this session, and pb-forge asks for both every time. To open them: /skill:pb-review, then /skill:pb-preflight";
 const PASSED = (command) => `checked: \`${command}\` passed (T)`;
 const TWICE = (command, code) => `not done: after one more turn, \`${command}\` still failed (exit ${code})`;
+const SKIPPED = "not done: after one more turn, `make test` still skipped a target, most likely because a file or folder has its name (declare it .PHONY)";
 const NEW = "the check itself is new or changed";
 const SAME = "not checked: git sees no new change";
 const CUT = "not done: the agent's reply was cut off";
@@ -38,6 +39,12 @@ const rewrite = (text) => ({ tool: "write", input: { path: "package.json", conte
 const cases = {
 	"a pass": { check: "true", replies: [WORK], print: [PASSED("true")] },
 	"a failure behind a pipe in the check": { check: "(exit 3) | tee /dev/null", replies: [WORK], print: [TWICE("(exit 3) | tee /dev/null", 3)], exit: 1 },
+	"a make target hidden by a folder the agent made": {
+		before: commit({ Makefile: "test:\n\t@exit 1\n" }), replies: [{ bash: "mkdir test; echo x > test/a" }], print: [SKIPPED], exit: 1,
+	},
+	"a hidden make target declared in the extra turn": {
+		before: commit({ Makefile: "test:\n\t@test -f test/a\n" }), replies: [{ bash: "mkdir test; echo x > test/a" }, "done", { bash: "echo .PHONY: test >> Makefile" }], print: [PASSED("make test")],
+	},
 	"a second failure": { check: "exit 3", replies: [WORK], print: [TWICE("exit 3", 3)], exit: 1 },
 	"a failure fixed in the extra turn": { check: "test -f ok", replies: [WORK, "done", { bash: "touch ok" }], print: [PASSED("test -f ok")] },
 	"a failure undone in the extra turn": { check: "exit 3", replies: [WORK, "done", { bash: "rm a.txt" }], print: [SAME], talk: [] },

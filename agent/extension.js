@@ -229,7 +229,7 @@ export default function (pi) {
 				: { text: `not checked: \`${command}\` was stopped` };
 			return undefined;
 		}
-		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : code === null ? "was killed" : `failed (exit ${code})`;
+		const why = ended === "timeout" ? `did not finish in ${CHECK_TIMEOUT_MS / 60_000} minutes` : ended === "skipped" ? "skipped a target, most likely because a file or folder has its name (declare it .PHONY)" : code === null ? "was killed" : `failed (exit ${code})`;
 		if (handedBack) {
 			verdict = { check, failed: true, text: `not done: after one more turn, \`${command}\` still ${why}${changed ? `; ${changed}` : ""}` };
 			return undefined;

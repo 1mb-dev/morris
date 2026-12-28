@@ -3,7 +3,22 @@ import { pipefail } from "./pipes.js";
 
 const KEEP = 1_000; // characters of each stream, so a noisy one cannot push out the other
 
-export const runCheck = (command, options) => runGroup("bash", ["-c", pipefail(command) + command], options);
+// What make says where a file or folder has the target's name: it ran nothing, and calls that a success.
+const SKIPPED = /^g?make: [`'](?:check|test)' is up to date\.$/;
+
+// `ended` is also "skipped", for a make target that did not run.
+export function runCheck(command, options) {
+	let skipped = false;
+	let line = "";
+	// Read as it comes: what is kept of the output is its end, and other commands may print after make.
+	const onOutput = (text) => {
+		const lines = (line + text).split("\n");
+		line = lines.pop().slice(0, 200);
+		skipped ||= lines.some((each) => SKIPPED.test(each));
+	};
+	const { done, stop } = runGroup("bash", ["-c", pipefail(command) + command], { ...options, onOutput });
+	return { stop, done: done.then((result) => (result.ended === "passed" && skipped ? { ...result, ended: "skipped" } : result)) };
+}
 
 // Runs a program in a session of its own: stopping it stops everything it started, and it has
 // no terminal to write over. Resolves with `ended`: "passed", "failed", "timeout" or "stopped".

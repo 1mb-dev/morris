@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { runCheck, runGroup } from "../agent/run-check.js";
 
@@ -42,6 +44,32 @@ test("a pipe does not hide the tests' failure from the check", async () => {
 	}
 	// head stops reading early, and the command before it dies of that, which is no failure.
 	assert.equal((await run("yes | head -1").done).ended, "passed");
+});
+
+test("a make target that ran nothing, since a file or folder has its name, is no pass", async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "mk-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const make = (text, command) => {
+		writeFileSync(join(cwd, "Makefile"), text);
+		return runCheck(command, { cwd, timeoutMs: 10_000 }).done;
+	};
+	const failing = "test:\n\t@exit 1\n";
+	assert.equal((await make(failing, "make test")).ended, "failed");
+	mkdirSync(join(cwd, "test"));
+	const skipped = await make(failing, "make test");
+	assert.equal(skipped.ended, "skipped");
+	assert.match(skipped.output, /up to date/);
+	assert.equal((await make(failing, "make test && for i in $(seq 200); do echo a line of lint output; done")).ended, "skipped", "far back in the output");
+	assert.equal((await make(failing, "make test; exit 3")).code, 3);
+	assert.equal((await make(failing, "make test; exit 3")).ended, "failed");
+	const slow = runCheck("make test; sleep 5", { cwd, timeoutMs: 10_000 });
+	setTimeout(slow.stop, 500);
+	assert.equal((await slow.done).ended, "stopped");
+	assert.equal((await run(`printf "gmake: 'check' is "; sleep 0.2; echo "up to date."`).done).ended, "skipped", "GNU make 4, in two pieces");
+	assert.equal((await make(`.PHONY: test\n${failing}`, "make test")).ended, "failed");
+	// Nothing left to do, and a target of another name, are no sign of a skipped check.
+	assert.equal((await make("check: a\na:\n\t@touch a\n", "make check && make check")).ended, "passed");
+	assert.equal((await make("a:\n\t@touch a\n", "make a && true")).ended, "passed");
 });
 
 test("a program with a grace period can clean up, and is killed if it does not end", async () => {
