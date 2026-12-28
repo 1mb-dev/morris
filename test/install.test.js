@@ -117,7 +117,7 @@ test("a playbook from elsewhere is used as it is, and a broken one is told, not 
 	rmSync(join(at.playbook, "commands/core/pb-x.md"));
 	const broken = at.install();
 	assert.equal(broken.status, 1);
-	assert.match(broken.stderr, /name a file that is gone/);
+	assert.match(broken.stderr, /point at files that are gone/);
 	assert.equal(readFileSync(stub, "utf8"), before);
 	assert.deepEqual(readdirSync(at.share), ["morris"]);
 });

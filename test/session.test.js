@@ -67,7 +67,7 @@ describe("a session in the box", { concurrency: 3, skip }, () => {
 		const at = setup("dirty");
 		writeFileSync(join(at.project, "mine.txt"), "x");
 		const run = await session(at, ["hello"]);
-		assert.match(run.errors, /1 uncommitted change/);
+		assert.match(run.errors, /1 uncommitted change here/);
 		assert.match(run.errors, /no check found/);
 	});
 

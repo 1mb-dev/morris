@@ -47,7 +47,12 @@ const command = () => (basename(process.argv[1]) === "morris" ? "morris" : `node
 
 async function check(box, playbook) {
 	const problems = (await Promise.all([checkBox(box), checkPlaybook(box, playbook)])).flat();
+	return passed(problems, "the box or the playbook failed its test, so the agent does not start");
+}
+
+function passed(problems, otherwise) {
 	for (const problem of problems) console.error(`FAIL ${problem}`);
+	if (problems.length) console.error(`morris: ${otherwise}`);
 	return problems.length === 0;
 }
 
@@ -120,9 +125,7 @@ async function auth(state, args) {
 	const own = stateDirs(state.root, "auth");
 	const box = { state: own, project: own.home, pi: findPi(), signIn: true, cwd: own.home };
 	writeShared(own);
-	const problems = await checkBox(box);
-	for (const problem of problems) console.error(`FAIL ${problem}`);
-	return problems.length ? 1 : start(box, args);
+	return passed(await checkBox(box), "the box failed its test, so morris auth does not run") ? start(box, args) : 1;
 }
 
 async function main(args) {
@@ -175,7 +178,7 @@ async function main(args) {
 	}
 	console.log(`box held: Pi ${pi.version}, project ${box.project}`);
 	console.log(`playbook loaded: ${playbook.skills.length} skills, push gate on, from ${playbook.root}`);
-	console.log(found ? `check: \`${found.command}\`` : "check: none found, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
+	console.log(found ? `check: \`${found.command}\`, not run now` : "check: none found, so nothing backs up \"done\". Set one: git config morris.check '<command>'");
 	console.log(missingKey || `signed in to ${provider}`);
 	return 0;
 }

@@ -34,9 +34,9 @@ describe("a forge arc", { concurrency: 3, skip }, () => {
 		const run = await session(at, [open("pb-forge", "pb-review"), RECORD, { bash: "echo x > a.js" }, "done", "just talk"], { prompts: ["go", "why?"] });
 		const lines = run.notes.filter((note) => note.startsWith("forge:"));
 		assert.equal(lines.length, 1, JSON.stringify(run.notes));
-		assert.match(lines[0], /pb-preflight not opened.*Next: \/skill:pb-preflight$/);
+		assert.match(lines[0], /pb-preflight was never opened in this session, and pb-forge asks for it every time\. To open it: \/skill:pb-preflight$/);
 		assert.doesNotMatch(lines[0], /pb-review/);
-		assert.ok(run.requests.every((request) => !/not opened/.test(JSON.stringify(request.messages))));
+		assert.ok(run.requests.every((request) => !/never opened/.test(JSON.stringify(request.messages))));
 	});
 
 	test("still names them when the record had to be asked for, and once only", async () => {
@@ -99,7 +99,7 @@ describe("a resumed session", { skip }, () => {
 		assert.equal(own.errors, "morris: not checked: git sees no new change\n");
 		writeFileSync(join(at.project, "mine.txt"), "x");
 		const mixed = await session(at, ["hello"], { id: "s1" });
-		assert.match(mixed.errors, /2 uncommitted change/);
+		assert.match(mixed.errors, /2 uncommitted changes here already\. Commit or stash them first/);
 	});
 
 	test("says nothing of the finders while only the plan is written, and does once something is built", async () => {

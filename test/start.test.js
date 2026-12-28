@@ -73,7 +73,7 @@ test("where the box does not hold, Pi is not run to ask about the sign-in", { sk
 });
 
 describe("a start", { concurrency: 3, skip }, () => {
-	for (const [name, check, line] of [["names", "make lint", "check: `make lint`"], ["none", "", "check: none found"]]) {
+	for (const [name, check, line] of [["names", "make lint", "check: `make lint`, not run now"], ["none", "", "check: none found"]]) {
 		test(`check says which check will run: ${name}`, () => {
 			const { status, stdout, stderr } = morris(setup(`check-${name}`, check), "check");
 			assert.equal(status, 0, stderr);

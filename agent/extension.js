@@ -151,7 +151,7 @@ export default function (pi) {
 		}
 		const dirty = (await git("status", "--porcelain"))?.split("\n").filter(Boolean).length;
 		const left = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === TREE)?.data;
-		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted change(s) here already. Commit or stash them first, or you cannot tell the agent's work from yours.`);
+		if (dirty && settled !== left) say(ctx, `${dirty} uncommitted ${dirty === 1 ? "change" : "changes"} here already. Commit or stash ${dirty === 1 ? "it" : "them"} first, or you cannot tell the agent's work from yours.`);
 		const check = await theCheck();
 		const told = ctx.sessionManager.getEntries().findLast((entry) => entry.customType === CHECK)?.data;
 		known = told ? told.text && told : check;
@@ -265,7 +265,8 @@ export default function (pi) {
 		if (!didBuild) return undefined;
 		const missing = unopenedFinders(files);
 		const names = missing.join(" and ");
-		if (names && names !== noticed) say(ctx, `forge: ${names} not opened in this session. Self-gate asks for ${missing.length > 1 ? "them" : "it"} every time. Next: ${missing.map((name) => `/skill:${name}`).join(", then ")}`);
+		const [were, both, them] = missing.length > 1 ? ["were", "both", "them"] : ["was", "it", "it"];
+		if (names && names !== noticed) say(ctx, `forge: ${names} ${were} never opened in this session, and pb-forge asks for ${both} every time. To open ${them}: ${missing.map((name) => `/skill:${name}`).join(", then ")}`);
 		noticed = names;
 		return undefined;
 	}

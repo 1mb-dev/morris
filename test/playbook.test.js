@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
@@ -70,13 +70,26 @@ describe("the playbook in the box", { concurrency: 3 }, () => {
 });
 
 test("a missing, moved or old playbook is refused with the way to fix it", () => {
-	assert.throws(() => findPlaybook(join(root, "nowhere")), /install\.sh --target agents/);
+	assert.throws(() => findPlaybook(join(root, "nowhere")), /run only its scripts\/install\.sh --target agents\)$/);
 	const moved = setup("moved");
 	rmSync(join(moved.repo, "commands/core/pb-two.md"));
-	assert.throws(() => findPlaybook(moved.skills), /name a file that is gone/);
+	assert.throws(() => findPlaybook(moved.skills), /point at files that are gone \(1\), such as .*pb-two\.md\./);
+	const unpacked = setup("unpacked");
+	renameSync(join(unpacked.repo, ".git"), join(unpacked.repo, "not-git"));
+	assert.throws(() => findPlaybook(unpacked.skills), /^Error: the playbook command file .* is not in a git clone .*install\.sh --target agents$/);
 	const old = setup("old");
 	rmSync(join(old.repo, "hooks/pi-gate.js"));
 	assert.throws(() => findPlaybook(old.skills), /update it to v2\.40\.0/);
+});
+
+test("a failed test says that the agent does not start", () => {
+	const at = setup("told", ALLOW);
+	const home = join(root, "told");
+	mkdirSync(join(home, ".agents"));
+	symlinkSync(at.skills, join(home, ".agents/skills"));
+	const { status, stderr } = spawnSync(process.execPath, [join(import.meta.dirname, "../bin/morris.js"), "check"], { cwd: at.project, encoding: "utf8", env: { ...process.env, HOME: home, MORRIS_DIR: join(home, "state") } });
+	assert.equal(status, 1);
+	assert.equal(stderr, "FAIL push gate: let a git push through unasked\nmorris: the box or the playbook failed its test, so the agent does not start\n");
 });
 
 test("neither the playbook nor its installed skills can be opened as the project", () => {

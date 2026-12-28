@@ -14,7 +14,7 @@ const ERROR = { error: true };
 
 const START = "no check found for this project, so nothing backs up \"done\". Set one: git config morris.check '<command>'";
 const CHANGED = (from, to) => `the project's check changed. It was: ${JSON.stringify(from)}. It is now: ${to ? JSON.stringify(to) : "gone"}`;
-const FINDERS = "forge: pb-review and pb-preflight not opened in this session. Self-gate asks for them every time. Next: /skill:pb-review, then /skill:pb-preflight";
+const FINDERS = "forge: pb-review and pb-preflight were never opened in this session, and pb-forge asks for both every time. To open them: /skill:pb-review, then /skill:pb-preflight";
 const PASSED = (command) => `checked: \`${command}\` passed (T)`;
 const TWICE = (command, code) => `not done: after one more turn, \`${command}\` still failed (exit ${code})`;
 const NEW = "the check itself is new or changed";
@@ -60,7 +60,7 @@ const cases = {
 	"no change": { check: "true", replies: ["an answer"], print: [SAME], talk: [] },
 	"no change to a dirty tree": {
 		check: "true", before: (at) => writeFileSync(join(at.project, "mine.txt"), "x"), replies: ["an answer"],
-		print: [/^1 uncommitted change/, SAME], talk: [/^1 uncommitted change/],
+		print: [/^1 uncommitted change here already\. Commit or stash it first/, SAME], talk: [/^1 uncommitted change here already\. Commit or stash it first/],
 	},
 	"no change outside git": { repo: false, before: (at) => writeFileSync(join(at.project, "Makefile"), "test:\n\ttrue\n"), replies: ["an answer"], print: ["not checked: nothing changed"], talk: [] },
 	"two pushes the gate stopped": { check: "true", replies: [PUSH, PUSH], print: [BLOCKED, SAME], talk: [] },
