@@ -8,6 +8,8 @@ Every start begins with an escape that has to fail: morris tries to reach files 
 
 Good for a bug you can reproduce, a missing test, a small flag or script, a question about a repo you don't know. Not for long jobs, or for code you can't send to a model provider. macOS only.
 
+[morris.1mb.dev](https://morris.1mb.dev) shows how a pipe can hide a failing test, and checks whether your own test step can fail.
+
 ## Install
 
 Needs git and Node 22.19 or later. For a project checked with `npm test`, use Node from Homebrew: the box can't read the npm that nvm keeps in your home folder. You also need an API key from a model provider, which bills you. DeepSeek is the default.
